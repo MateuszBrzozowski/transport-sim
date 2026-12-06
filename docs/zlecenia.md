@@ -8,10 +8,12 @@ Ustalenia z 2026-12-06. W kodzie: `src/sim/market.ts` (giełda), `src/sim/contra
 - Każda oferta ma **czas życia na rynku** (od ok. 20 min do kilku godzin). Potem znika, bo „wziął ją ktoś inny”. Innych firm nie symulujemy. Oferta znika najpóźniej 30 min przed końcem okna załadunku.
 - Oferty z lepszą stawką żyją krócej (szybciej „bierze je ktoś inny”).
 - **Rynek liczy się z czasu, nie z ticków:** oferty z danego 5-minutowego odcinka czasu wynikają z ziarna gry i numeru odcinka. Po zamknięciu karty i powrocie giełda jest taka, jaka powinna być o tej godzinie. W zapisie trzymamy tylko ziarno i zlecenia wzięte przez gracza.
-- Skala: ok. 3,5–4 tys. ofert na dobę w dzień roboczy (naraz ok. 600–1400), w niedzielę 200–300 naraz. To wciąż ułamek realnej giełdy; resztę rynku „mają” stali klienci (zob. kontrakty niżej).
+- Skala: ok. 6,5 tys. ofert na dobę w dzień roboczy (naraz ok. 1000–2400), w niedzielę ok. 450 naraz. To wciąż ułamek realnej giełdy; resztę rynku „mają” stali klienci (zob. kontrakty niżej).
+- **Segmenty** (`SEGMENT_SHARE` w `market.ts`, towary w `cargo.ts`): drobne ładunki na busa (do 1 t, ok. ¼ ofert), ładunki na solówkę (1–8 t, ok. ¼) i pełne zestawy (ok. ½). Każdy segment ma własną pulę, a w nim specjalne zabudowy mają swoje wagi. Cel: flota jednego rodzaju (same busy, same firanki, same cysterny) ma z czego wybierać. Pomiar (wtorek 11:00–15:00, do 50 km od Łodzi): busy ok. 35–45 ofert, firanka 80–110, solówka plandeka 65–75, specjalne zabudowy ok. 7–30, laweta pojedyncze.
+- Później, przy scenariuszu rozwoju firmy, giełdę można tymczasowo podbijać pod etap gracza (np. więcej ofert busowych na starcie).
 - Węzły logistyczne (Stryków, Błonie, Łódź, Pruszków, Gliwice, Gdynia…) mają większą wagę niż wynikałoby z ludności (`HUB_FACTOR`).
 - Generator nie faworyzuje okolic bazy: zleceń jest dużo i rotują, gracz sam wybiera, gdzie szuka.
-- Towar nie decyduje o zasięgu (na razie).
+- Zasięg zależy od segmentu: busy wożą głównie lokalnie i regionalnie, pełne zestawy częściej krajowo. Krótsze są też załadunki busów (15–30 min, zestawy 30–60 min).
 
 ## Miejsca i zasięg
 

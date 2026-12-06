@@ -1,7 +1,7 @@
 import { TOWNS, type Town } from '../data/places'
-import { CARGO_TYPES } from './cargo'
+import { cargoOf } from './cargo'
 import { haversineM } from './geo'
-import { offerPrice } from './money'
+import { type LoadTier, offerPrice } from './money'
 import { hashSeed, mulberry32, poisson, weightedPick } from './rng'
 import type { LngLat, Offer, Reach, Stop } from './types'
 
@@ -14,10 +14,10 @@ export const SLOT_MS = 5 * 60_000
 const H = 3_600_000
 /** Najdłuższy czas życia oferty; starszych odcinków nie trzeba liczyć. */
 export const MAX_LIFE_MS = 24 * H
-const MAX_PER_SLOT = 64
+const MAX_PER_SLOT = 128
 
-/** Średnio tyle ofert na odcinek w szczycie (dzień roboczy, przedpołudnie): ok. 3,5–4 tys. na dobę. */
-const PEAK_PER_SLOT = 28
+/** Średnio tyle ofert na odcinek w szczycie (dzień roboczy, przedpołudnie): ok. 6,5 tys. na dobę. */
+const PEAK_PER_SLOT = 48
 /** Natężenie wg godziny (0–23), 1 = szczyt. */
 const HOUR_FACTOR = [
   0.08, 0.05, 0.05, 0.05, 0.1, 0.25, 0.55, 0.85, 1, 1, 1, 0.95, 0.9, 0.85, 0.8, 0.7, 0.6, 0.45, 0.35, 0.25, 0.2, 0.15,
@@ -104,8 +104,23 @@ function pickDestination(a: Town, reach: Reach, towns: Town[], rand: () => numbe
 
 const pick = <T>(xs: T[], rand: () => number) => xs[Math.floor(rand() * xs.length)]
 
+/**
+ * Segmenty giełdy: każdy ma własny udział, więc flota jednego rodzaju (same busy,
+ * same firanki) ma z czego wybierać. Busy wożą głównie blisko, zestawy dalej.
+ */
+const SEGMENT_SHARE: Record<LoadTier, number> = { van: 0.25, rigid: 0.27, full: 0.48 }
+const SEGMENT_REACH: Record<LoadTier, [number, number, number]> = {
+  van: [0.5, 0.35, 0.15],
+  rigid: [0.4, 0.4, 0.2],
+  full: [0.25, 0.35, 0.4],
+}
+/** Czas załadunku i rozładunku w minutach. */
+const SEGMENT_HANDLING_MIN: Record<LoadTier, number[]> = { van: [15, 20, 30], rigid: [20, 30, 45], full: [30, 45, 60] }
+const SEGMENTS = Object.keys(SEGMENT_SHARE) as LoadTier[]
+
 export function makeOffer(id: string, no: number, publishedAt: number, rand: () => number, towns: Town[] = TOWNS): Offer {
-  let reach = weightedPick<Reach>(['local', 'regional', 'national'], [0.35, 0.35, 0.3], rand)
+  const segment = weightedPick(SEGMENTS, SEGMENTS.map((s) => SEGMENT_SHARE[s]), rand)
+  let reach = weightedPick<Reach>(['local', 'regional', 'national'], SEGMENT_REACH[segment], rand)
   const a = weightedPick(towns, towns.map(townWeight), rand)
   let b = pickDestination(a, reach, towns, rand)
   if (!b) {
@@ -118,11 +133,12 @@ export function makeOffer(id: string, no: number, publishedAt: number, rand: () 
   for (let i = 0; i < 10 && a.id === b.id && haversineM(from, to) < 2000; i++) to = pointIn(b, rand)
   const estKm = Math.max(2, Math.round((haversineM(from, to) / 1000) * ROAD_FACTOR))
 
-  const cargo = pick(CARGO_TYPES, rand)
+  const types = cargoOf(segment)
+  const cargo = weightedPick(types, types.map((c) => c.w), rand)
   const weightKg = Math.round((cargo.minKg + rand() * (cargo.maxKg - cargo.minKg)) / 100) * 100
   const pallets = cargo.kgPerPallet ? Math.min(33, Math.ceil(weightKg / cargo.kgPerPallet)) : 0
-  const loadS = pick([30, 45, 60], rand) * 60
-  const unloadS = pick([30, 45, 60], rand) * 60
+  const loadS = pick(SEGMENT_HANDLING_MIN[segment], rand) * 60
+  const unloadS = pick(SEGMENT_HANDLING_MIN[segment], rand) * 60
 
   // Zwykle na dziś lub jutro, czasem 2–3 dni naprzód.
   const r = rand()

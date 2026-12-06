@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { TOWNS } from '../data/places'
 import { haversineM } from './geo'
 import { MAX_LIFE_MS, SLOT_MS, activeOffers, marketRate, offerById, slotOffers } from './market'
+import { loadTier } from './money'
+import { TRAILER_MODELS, VEHICLE_MODELS, cannotCarry } from './vehicles'
 
 const H = 3_600_000
 // Wtorek 08.12.2026 i niedziela 13.12.2026, czas lokalny.
@@ -75,5 +77,22 @@ describe('giełda', () => {
     // Stryków (ok. 3,5 tys. mieszkańców) ma więcej załadunków niż 60-tysięczne Pabianice.
     expect(fromTown('strykow')).toBeGreaterThan(fromTown('pabianice'))
     expect(fromTown('lodz')).toBeGreaterThan(60)
+  })
+
+  it('flota jednego rodzaju ma z czego wybierać: każdy pojazd i naczepa dostaje swoją pulę ofert', () => {
+    const offers = day(6, tue(0))
+    const caps = [
+      ...Object.values(VEHICLE_MODELS).flatMap((m) => (m.capacity ? [{ name: m.name, cap: m.capacity }] : [])),
+      ...Object.values(TRAILER_MODELS).map((m) => ({ name: m.name, cap: m.capacity })),
+    ]
+    for (const { name, cap } of caps) {
+      const fits = offers.filter((o) => !cannotCarry(cap, o)).length
+      expect(fits, name).toBeGreaterThan(150)
+    }
+    // Busy to start gry: co czwarta oferta to drobny ładunek, który mieści się w busie.
+    const vans = offers.filter((o) => loadTier(o) === 'van')
+    expect(vans.length / offers.length).toBeGreaterThan(0.2)
+    // Drobne ładunki jeżdżą głównie blisko.
+    expect(vans.filter((o) => o.reach === 'national').length / vans.length).toBeLessThan(0.25)
   })
 })

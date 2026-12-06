@@ -38,7 +38,7 @@ describe('stawki', () => {
     // Towar na plandekę lub chłodnię: bez dopłaty (wg tańszej zabudowy).
     expect(offerPrice({ ...tarp, bodies: ['tarp', 'reefer'], estKm: 400 }, 0)).toBe(2400)
     expect(offerPrice({ ...tarp, estKm: 400 }, 1)).toBe(2760)
-    expect(offerPrice({ weightKg: 800, pallets: 4, bodies: ['box'], estKm: 125 }, 0)).toBe(430)
+    expect(offerPrice({ weightKg: 800, pallets: 4, bodies: ['box'], estKm: 125 }, 0)).toBe(500)
   })
   it('krótkie kursy droższe za km niż długie', () => {
     const tarp = { weightKg: 20000, pallets: 33, bodies: ['tarp' as const] }

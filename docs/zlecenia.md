@@ -65,7 +65,7 @@ W kodzie: `src/sim/money.ts`. Kwoty orientacyjne, do przeliczenia później.
 
 - **Saldo startowe 10 000 zł.** Ujemne saldo dozwolone (ostrzeżenie), bez bankructwa.
 - **Stawka** jest w ofercie i zależy od ładunku, nie od pojazdu gracza:
-  - **opłata za kurs + km × stawka** (km kursu A→B): ładunek „busowy” (do 1,2 t i 10 palet) 150 zł + 2,20 zł/km, „solówkowy” (do 8 t i 18 palet) 250 zł + 3,50 zł/km, pełny 400 zł + 5 zł/km; cysterna, silos i laweta zawsze jako pełny. Krótkie kursy są droższe za km (np. zestaw 125 km ≈ 1025 zł), długie zbliżają się do 5–6 zł/km, co odpowiada orientacyjnym stawkom rynkowym w kraju (5–6,5 zł/km). Pierwsza wersja (sama stawka za km z minimum) dawała nierealnie niskie kwoty na krótkich trasach,
+  - **opłata za kurs + km × stawka** (km kursu A→B): ładunek „busowy” (do 1,2 t i 10 palet) 200 zł + 2,40 zł/km (podniesione 06.12: kurs po mieście ok. 225 zł, 400 km ≈ 2,9 zł/km; poradniki podają dla busa ok. 2,3–2,8 zł/km), „solówkowy” (do 8 t i 18 palet) 250 zł + 3,50 zł/km, pełny 400 zł + 5 zł/km; cysterna, silos i laweta zawsze jako pełny. Krótkie kursy są droższe za km (np. zestaw 125 km ≈ 1025 zł), długie zbliżają się do 5–6 zł/km, co odpowiada orientacyjnym stawkom rynkowym w kraju (5–6,5 zł/km). Pierwsza wersja (sama stawka za km z minimum) dawała nierealnie niskie kwoty na krótkich trasach,
   - przy krótkich kursach giełda pokazuje „za kurs” zamiast zł/km,
   - dopłata za zabudowę: chłodnia +20%, cysterna i silos +25%, laweta +40% (wg najtańszej dopuszczalnej zabudowy),
   - szum ±15%; lepsze stawki krócej wiszą na giełdzie.

@@ -18,8 +18,9 @@ export type LoadTier = 'van' | 'rigid' | 'full'
  * Stawka = opłata za kurs + km × stawka za km. Opłata za kurs pokrywa załadunek, rozładunek i dojazd,
  * więc krótkie kursy są droższe za km, a długie tańsze (jak na rynku: ok. 5–6,5 zł/km dla zestawu w kraju).
  */
-export const PER_TRIP: Record<LoadTier, number> = { van: 150, rigid: 250, full: 400 }
-export const RATE_PER_KM: Record<LoadTier, number> = { van: 2.2, rigid: 3.5, full: 5 }
+export const PER_TRIP: Record<LoadTier, number> = { van: 200, rigid: 250, full: 400 }
+/** Bus: ok. 2,3–2,8 zł/km w kraju wg poradników branżowych (2025); kurs po mieście ok. 200–250 zł. */
+export const RATE_PER_KM: Record<LoadTier, number> = { van: 2.4, rigid: 3.5, full: 5 }
 /** Dopłata za specjalną zabudowę (ułamek stawki). */
 export const BODY_SURCHARGE: Partial<Record<Body, number>> = { reefer: 0.2, tank: 0.25, silo: 0.25, lowbed: 0.4 }
 /** Zabudowy, które są tylko na naczepach: zawsze pełny ładunek. */

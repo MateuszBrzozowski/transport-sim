@@ -505,7 +505,7 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
   const orders = useGame((s) => s.orders)
   const trailers = useGame((s) => s.trailers)
   const busy = useGame((s) => s.queueBusy.includes(v.id))
-  const selectOrder = useGame((s) => s.selectOrder)
+  const revealOrder = useGame((s) => s.revealOrder)
   const cancelJob = useGame((s) => s.cancelJob)
   const moveJob = useGame((s) => s.moveJob)
   const keep = firstMovable(v, now)
@@ -541,7 +541,7 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
             <li key={`${j.orderId ?? j.kind}-${j.phases[0].startAt}`} className="job">
               <div className="job-head">
                 {o ? (
-                  <button className="link" onClick={() => selectOrder(o.id)}>
+                  <button className="link" title="Pokaż w „Moje zlecenia”" onClick={() => revealOrder(o.id)}>
                     {title(j, o)}
                   </button>
                 ) : (

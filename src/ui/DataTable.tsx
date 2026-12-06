@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 
 export interface Column<T> {
   key: string
@@ -29,6 +29,11 @@ interface Props<T> {
 export function DataTable<T>(props: Props<T>) {
   const { rows, columns, rowKey, selectedKey, onRowClick, rowClass, initialSort, empty, limit, tail } = props
   const [sort, setSort] = useState(initialSort ?? null)
+  const selectedRow = useRef<HTMLTableRowElement>(null)
+  // Wybrany wiersz (np. z panelu bocznego) przewijamy do widoku; gdy już widać, nic się nie rusza.
+  useEffect(() => {
+    selectedRow.current?.scrollIntoView({ block: 'nearest' })
+  }, [selectedKey])
   const col = columns.find((c) => c.key === sort?.key)
   const sortRows = (list: T[]) =>
     col?.sort && sort
@@ -46,6 +51,7 @@ export function DataTable<T>(props: Props<T>) {
     return (
       <tr
         key={key}
+        ref={key === selectedKey ? selectedRow : undefined}
         className={[key === selectedKey ? 'selected' : '', rowClass?.(row) ?? ''].join(' ')}
         onClick={() => onRowClick?.(row)}
       >

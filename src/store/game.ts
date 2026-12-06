@@ -103,6 +103,12 @@ interface GameState {
 
   selectOffer(id: string): void
   selectOrder(id: string): void
+  /** Wybiera zlecenie i pokazuje je w dolnym panelu (zakładka „Moje zlecenia”). */
+  revealOrder(id: string): void
+  /** Zakładka dolnego panelu i jego rozmiar (bez zapisu). */
+  drawerTab: DrawerTab
+  drawerSize: DrawerSize
+  setDrawer(tab: DrawerTab | null, size?: DrawerSize): void
   selectVehicle(id: string): void
   selectTrailer(id: string): void
   selectDriver(id: string): void
@@ -157,6 +163,9 @@ interface GameState {
   newGame(setup?: GameSetup): void
   setSetupOpen(open: boolean): void
 }
+
+export type DrawerTab = 'market' | 'basket' | 'orders' | 'fleet' | 'shop' | 'finance'
+export type DrawerSize = 'min' | 'mid' | 'max'
 
 export interface GameSetup {
   townId: string
@@ -435,6 +444,18 @@ export const useGame = create<GameState>()(
           set({ selection: { kind: 'order', id } })
           if (order.status === 'accepted') void loadRoute(order)
           else set({ plan: null })
+        },
+
+        revealOrder: (id) => {
+          get().selectOrder(id)
+          get().setDrawer('orders')
+        },
+
+        drawerTab: 'market',
+        drawerSize: 'mid',
+        setDrawer: (tab, size) => {
+          const s = size ?? get().drawerSize
+          set({ drawerTab: tab ?? get().drawerTab, drawerSize: tab && s === 'min' ? 'mid' : s })
         },
 
         selectVehicle: (id) => set({ selection: { kind: 'vehicle', id }, plan: null }),

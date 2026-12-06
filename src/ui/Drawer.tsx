@@ -9,7 +9,7 @@ import { LEDGER_NAMES, type LedgerEntry, isFlatPrice, ledgerSums } from '../sim/
 import { type Unit, fleetDaily } from '../sim/ownership'
 import { BODY_NAMES, TRAILER_MODELS, VEHICLE_MODELS, trailerModel, vehicleModel } from '../sim/vehicles'
 import type { LngLat, Offer, Order, Reach, Trailer, Vehicle } from '../sim/types'
-import { unitMakeModel, useGame, useGameNow } from '../store/game'
+import { type DrawerSize, type DrawerTab, unitMakeModel, useGame, useGameNow } from '../store/game'
 import { DataTable, type Column } from './DataTable'
 import { Filters, LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, trailerCapText, trailerStatus, useMarket } from './common'
 import { BasketTab, BasketToggle, TownLink } from './Basket'
@@ -17,13 +17,16 @@ import { DriversTab } from './Drivers'
 import { Deliveries, ShopTab } from './Shop'
 import { fmtDuration, fmtMoney, fmtRate, fmtTons, fmtWhen, fmtWindow, timeRange } from './format'
 
-type Tab = 'market' | 'basket' | 'orders' | 'fleet' | 'shop' | 'finance'
-type Size = 'min' | 'mid' | 'max'
+type Tab = DrawerTab
+type Size = DrawerSize
 
 /** Dolny panel na mapie: giełda, moje zlecenia, flota. */
 export function Drawer() {
-  const [tab, setTab] = useState<Tab>('market')
-  const [size, setSize] = useState<Size>('mid')
+  const tab = useGame((s) => s.drawerTab)
+  const size = useGame((s) => s.drawerSize)
+  const setDrawer = useGame((s) => s.setDrawer)
+  const setTab = (t: Tab) => setDrawer(t, size)
+  const setSize = (s: Size) => setDrawer(null, s)
   /** Miejscowość, której załadunków szukamy po przejściu na giełdę z innej zakładki. */
   const [loadIn, setLoadIn] = useState<string | null>(null)
   const { offers, now } = useMarket()
@@ -32,9 +35,8 @@ export function Drawer() {
   const basketCount = useGame((s) => s.basket.length)
 
   const pick = (t: Tab) => {
-    setTab(t)
+    setDrawer(t)
     setLoadIn(null)
-    if (size === 'min') setSize('mid')
   }
   const searchLoads = (town: string) => {
     setTab('market')

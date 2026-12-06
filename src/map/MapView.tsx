@@ -10,9 +10,9 @@ import { vehicleView } from '../sim/job'
 import { offerById } from '../sim/market'
 import type { LngLat, Offer } from '../sim/types'
 import { nowInGame, useGame } from '../store/game'
+import { mapTheme, useTheme } from '../ui/theme'
 
-// Darmowe kafelki wektorowe OpenStreetMap, bez klucza API.
-const STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty'
+// Kafelki: darmowe style OpenFreeMap (bez klucza API), adres zależy od motywu (`ui/theme.ts`).
 const FONT = ['Noto Sans Bold']
 
 // MapLibre 6 szuka workera obok swojego modułu, a Vite (dev i build) przenosi pliki,
@@ -22,24 +22,13 @@ setWorkerUrl(workerUrl)
 
 const CLICKABLE = ['trucks', 'orders', 'order-ends', 'base']
 
-const COLORS = {
-  drive: '#1d4ed8',
-  work: '#ea580c',
-  free: '#16a34a',
-  wait: '#ca8a04',
-  base: '#7c3aed',
-  pickup: '#16a34a',
-  dropoff: '#dc2626',
-  order: '#f59e0b',
-}
-
 export function MapView() {
   const containerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     const map = new MlMap({
       container: containerRef.current!,
-      style: STYLE_URL,
+      style: mapTheme().style,
       center: [19.3, 52.0],
       zoom: 5.6,
       maxBounds: [
@@ -52,12 +41,18 @@ export function MapView() {
     let raf = 0
     let unsubscribe = () => {}
 
-    map.on('load', () => {
+    // 'style.load' odpala przy starcie i po każdej zmianie stylu (motywu):
+    // nowy styl nie ma naszych ikon, źródeł ani warstw, więc dodajemy je od nowa.
+    let prevSelection = ''
+    map.on('style.load', () => {
       addIcons(map)
       addLayers(map)
+      syncStatic(map)
+    })
 
-      let prevSelection = ''
+    map.on('load', () => {
       const sync = () => {
+        if (!ready(map)) return
         syncStatic(map)
         const sel = useGame.getState().selection
         const key = JSON.stringify(sel)
@@ -70,10 +65,14 @@ export function MapView() {
       unsubscribe = useGame.subscribe(sync)
 
       const frame = () => {
-        syncTrucks(map)
+        if (ready(map)) syncTrucks(map)
         raf = requestAnimationFrame(frame)
       }
       frame()
+    })
+
+    const unsubscribeTheme = useTheme.subscribe((s, prev) => {
+      if (s.theme !== prev.theme) map.setStyle(mapTheme().style, { diff: false })
     })
 
     const hitsAt = (x: number, y: number) =>
@@ -109,6 +108,7 @@ export function MapView() {
     return () => {
       cancelAnimationFrame(raf)
       unsubscribe()
+      unsubscribeTheme()
       map.remove()
     }
   }, [])
@@ -122,8 +122,11 @@ const point = (pos: LngLat, props?: Props) => feature({ type: 'Point', coordinat
 const lineF = (coords: LngLat[], props?: Props) => feature({ type: 'LineString', coordinates: coords }, props)
 const fc = (features: Feature[]): FeatureCollection => ({ type: 'FeatureCollection', features })
 const source = (map: MlMap, id: string) => map.getSource(id) as GeoJSONSource
+/** Czy nasze warstwy są w stylu (w trakcie zmiany motywu ich nie ma). */
+const ready = (map: MlMap) => !!map.getSource('trucks')
 
 function addLayers(map: MlMap) {
+  const COLORS = mapTheme()
   for (const id of ['base', 'orders', 'order-ends', 'job-routes', 'preview', 'trucks']) {
     map.addSource(id, { type: 'geojson', data: fc([]) })
   }
@@ -135,7 +138,7 @@ function addLayers(map: MlMap) {
     'text-anchor': 'top',
     'text-optional': true,
   })
-  const halo = { 'text-halo-color': '#fff', 'text-halo-width': 2 }
+  const halo = { 'text-halo-color': COLORS.halo, 'text-halo-width': 2 }
 
   map.addLayer({
     id: 'job-routes',
@@ -162,7 +165,7 @@ function addLayers(map: MlMap) {
     paint: {
       'circle-radius': 6,
       'circle-color': COLORS.order,
-      'circle-stroke-color': '#fff',
+      'circle-stroke-color': COLORS.stroke,
       'circle-stroke-width': 2,
     },
   })
@@ -171,7 +174,7 @@ function addLayers(map: MlMap) {
     type: 'symbol',
     source: 'orders',
     layout: { ...label('label', 11, 0.9) },
-    paint: { 'text-color': '#92400e', ...halo },
+    paint: { 'text-color': COLORS.orderText, ...halo },
   })
   map.addLayer({
     id: 'order-ends',
@@ -180,7 +183,7 @@ function addLayers(map: MlMap) {
     paint: {
       'circle-radius': 9,
       'circle-color': ['get', 'color'],
-      'circle-stroke-color': '#fff',
+      'circle-stroke-color': COLORS.stroke,
       'circle-stroke-width': 2.5,
     },
   })
@@ -189,7 +192,7 @@ function addLayers(map: MlMap) {
     type: 'symbol',
     source: 'order-ends',
     layout: { ...label('label', 12, 1.2), 'text-allow-overlap': true },
-    paint: { 'text-color': '#111827', ...halo },
+    paint: { 'text-color': COLORS.text, ...halo },
   })
   map.addLayer({
     id: 'base',
@@ -215,12 +218,13 @@ function addLayers(map: MlMap) {
       'icon-allow-overlap': true,
       ...label('name', 11, 1.6),
     },
-    paint: { 'text-color': '#1f2937', ...halo },
+    paint: { 'text-color': COLORS.text, ...halo },
   })
 }
 
 /** Rzeczy, które zmieniają się tylko po akcjach gracza i po rozliczeniu etapów. */
 function syncStatic(map: MlMap) {
+  const COLORS = mapTheme()
   const { base, vehicles, orders, selection, plan, seed } = useGame.getState()
   const selectedId = selection?.kind === 'order' || selection?.kind === 'offer' ? selection.id : null
   const selectedVehicleId = selection?.kind === 'vehicle' ? selection.id : null
@@ -265,7 +269,7 @@ function syncStatic(map: MlMap) {
               ? [
                   lineF(p.route.coords, {
                     selected: v.id === selectedVehicleId || (!!job.orderId && job.orderId === selectedId),
-                    color: job.kind === 'order' && i === 0 ? '#64748b' : COLORS.drive,
+                    color: job.kind === 'order' && i === 0 ? COLORS.approach : COLORS.drive,
                   }),
                 ]
               : [],
@@ -277,7 +281,7 @@ function syncStatic(map: MlMap) {
 
   const preview: Feature[] = []
   if (plan?.aToB.status === 'ready') preview.push(lineF(plan.aToB.value.coords, { color: COLORS.order }))
-  if (plan?.toA?.status === 'ready') preview.push(lineF(plan.toA.value.coords, { color: '#64748b' }))
+  if (plan?.toA?.status === 'ready') preview.push(lineF(plan.toA.value.coords, { color: COLORS.approach }))
   source(map, 'preview').setData(fc(preview))
 }
 
@@ -321,13 +325,14 @@ function focusSelection(map: MlMap) {
 
 /** Ikony rysowane na canvasie. Strzałka jest skierowana na północ i obracana wg kierunku jazdy. */
 function addIcons(map: MlMap) {
+  const COLORS = mapTheme()
   const draw = (name: string, color: string, shape: 'arrow' | 'dot' | 'house') => {
     const size = 48
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = size
     const ctx = canvas.getContext('2d')!
     ctx.fillStyle = color
-    ctx.strokeStyle = '#fff'
+    ctx.strokeStyle = COLORS.stroke
     ctx.lineWidth = 4
     if (shape === 'house') {
       ctx.beginPath()
@@ -363,6 +368,7 @@ function addIcons(map: MlMap) {
       }
       ctx.fill()
     }
+    if (map.hasImage(name)) map.removeImage(name)
     map.addImage(name, ctx.getImageData(0, 0, size, size), { pixelRatio: 2 })
   }
   draw('truck-drive', COLORS.drive, 'arrow')

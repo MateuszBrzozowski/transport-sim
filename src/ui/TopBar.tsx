@@ -1,5 +1,6 @@
 import { useGame, useGameNow } from '../store/game'
 import { fmtDateTime } from './format'
+import { useTheme } from './theme'
 
 const SPEEDS = [
   { speed: 0, label: '⏸' },
@@ -13,6 +14,8 @@ export function TopBar() {
   const speed = useGame((s) => s.clock.speed)
   const setSpeed = useGame((s) => s.setSpeed)
   const newGame = useGame((s) => s.newGame)
+  const theme = useTheme((s) => s.theme)
+  const toggleTheme = useTheme((s) => s.toggle)
 
   return (
     <header className="topbar">
@@ -30,6 +33,9 @@ export function TopBar() {
           </button>
         ))}
       </div>
+      <button className="ghost" title="Przełącz motyw" onClick={toggleTheme}>
+        {theme === 'dark' ? '☀ Jasny' : '☾ Ciemny'}
+      </button>
       <button className="ghost" onClick={() => confirm('Zacząć od nowa? Stan gry zostanie usunięty.') && newGame()}>
         Nowa gra
       </button>

@@ -34,7 +34,7 @@ const offer = (id: string, from: LngLat, to: LngLat, o: Partial<Offer> = {}): Of
 })
 
 const fleet = () => startingFleet(DEFAULT_BASE)
-const bus = () => fleet().vehicles.find((v) => v.name === 'BUS-02')!
+const bus = () => fleet().vehicles.find((v) => v.name === '102')!
 
 describe('planChain', () => {
   it('kolejny kurs zaczyna się tam i wtedy, gdzie skończył się poprzedni', () => {

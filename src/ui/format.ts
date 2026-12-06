@@ -9,6 +9,7 @@ const DATE_TIME = new Intl.DateTimeFormat('pl-PL', {
 })
 const TIME = new Intl.DateTimeFormat('pl-PL', { hour: '2-digit', minute: '2-digit' })
 const DATE = new Intl.DateTimeFormat('pl-PL', { day: '2-digit', month: '2-digit' })
+const FULL_DATE = new Intl.DateTimeFormat('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric' })
 const TONS = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 1 })
 const MONEY = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 0 })
 const RATE = new Intl.NumberFormat('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -16,6 +17,9 @@ const RATE = new Intl.NumberFormat('pl-PL', { minimumFractionDigits: 2, maximumF
 export const fmtDateTime = (ms: number) => DATE_TIME.format(ms)
 
 export const fmtTime = (ms: number) => TIME.format(ms)
+
+/** Data z rokiem, np. „06.12.2031” (umowy, zakupy). */
+export const fmtDate = (ms: number) => FULL_DATE.format(ms)
 
 export function fmtDuration(seconds: number): string {
   const s = Math.max(0, Math.round(seconds))

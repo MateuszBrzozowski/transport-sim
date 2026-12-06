@@ -1,0 +1,418 @@
+import { useState } from 'react'
+import { BRAND_DISCLAIMER, CATALOG_TRAILERS, CATALOG_VEHICLES, type CatalogTrailer, type CatalogVehicle, makeModel } from '../data/catalog'
+import { suggestPlatePrefix } from '../data/plates'
+import {
+  DEFAULT_LEASE,
+  DELIVERY_MS,
+  LEASE_BUYOUT,
+  LEASE_DOWN_OPTIONS,
+  LEASE_MONTHS_OPTIONS,
+  LEASE_RATE,
+  MONTH,
+  type LeaseChoice,
+  type Unit,
+  insuranceDayFor,
+  leaseTerms,
+  leaseTotal,
+  saleTerms,
+} from '../sim/ownership'
+import type { Finance } from '../sim/types'
+import { BODY_NAMES, CLASS_NAMES, TRAILER_MODELS, VEHICLE_MODELS } from '../sim/vehicles'
+import { cannotSellTrailer, cannotSellVehicle, unitMakeModel, useGame, useGameNow } from '../store/game'
+import { DataTable, type Column } from './DataTable'
+import { Filters } from './common'
+import { fmtDate, fmtMoney, fmtTons, fmtWhen } from './format'
+
+type ShopUnit = 'vehicle' | 'trailer'
+
+const LICENSE_FOR_CLASS = { van: 'B', rigid: 'C', tractor: 'C+E' } as const
+const pct = (x: number) => `${Math.round(x * 100)}%`
+
+const vehicleCap = (c: CatalogVehicle) => {
+  const m = VEHICLE_MODELS[c.type]
+  if (!m.capacity) return 'wozi naczepę'
+  return `${BODY_NAMES[m.capacity.body]}, ${fmtTons(m.capacity.capacityKg)}${m.capacity.pallets ? `, ${m.capacity.pallets} pal.` : ''}`
+}
+const trailerCap = (c: CatalogTrailer) => {
+  const cap = TRAILER_MODELS[c.type].capacity
+  return `${BODY_NAMES[cap.body]}, ${fmtTons(cap.capacityKg)}${cap.pallets ? `, ${cap.pallets} pal.` : ''}`
+}
+const fuelText = (c: CatalogVehicle) => {
+  const m = VEHICLE_MODELS[c.type]
+  return `${(Math.round(m.fuelL100 * c.fuel * 10) / 10).toLocaleString('pl-PL')} l`
+}
+
+/** Sklep w dolnym panelu: katalog pojazdów i naczep. Kliknięcie otwiera formularz zakupu w panelu bocznym. */
+export function ShopTab() {
+  const [sub, setSub] = useState<ShopUnit>('vehicle')
+  const [type, setType] = useState('')
+  const selection = useGame((s) => s.selection)
+  const select = useGame((s) => s.selectShop)
+  const selected = selection?.kind === 'shop' ? selection.id : null
+  const rate = (price: number) => leaseTerms(price, DEFAULT_LEASE, 0).monthly
+
+  const vehicleCols: Column<CatalogVehicle>[] = [
+    { key: 'make', label: 'Marka', render: (c) => <strong>{c.make}</strong>, sort: (c) => c.make },
+    { key: 'model', label: 'Model', render: (c) => c.model, sort: (c) => c.model },
+    { key: 'type', label: 'Typ', render: (c) => VEHICLE_MODELS[c.type].name, sort: (c) => c.type },
+    { key: 'cap', label: 'Zabudowa i ładowność', render: vehicleCap },
+    { key: 'lic', label: 'Prawo jazdy', render: (c) => LICENSE_FOR_CLASS[VEHICLE_MODELS[c.type].cls] },
+    { key: 'fuel', label: 'Spalanie /100 km', render: fuelText, sort: (c) => VEHICLE_MODELS[c.type].fuelL100 * c.fuel, align: 'right' },
+    { key: 'price', label: 'Cena netto', render: (c) => <PriceCell price={c.price} est={c.est} />, sort: (c) => c.price, align: 'right' },
+    { key: 'rate', label: 'Leasing od', render: (c) => `${fmtMoney(rate(c.price))}/mies.`, sort: (c) => c.price, align: 'right' },
+  ]
+  const trailerCols: Column<CatalogTrailer>[] = [
+    { key: 'make', label: 'Marka', render: (c) => <strong>{c.make}</strong>, sort: (c) => c.make },
+    { key: 'model', label: 'Model', render: (c) => c.model, sort: (c) => c.model },
+    { key: 'type', label: 'Typ', render: (c) => TRAILER_MODELS[c.type].name, sort: (c) => c.type },
+    { key: 'cap', label: 'Zabudowa i ładowność', render: trailerCap },
+    { key: 'price', label: 'Cena netto', render: (c) => <PriceCell price={c.price} est={c.est} />, sort: (c) => c.price, align: 'right' },
+    { key: 'rate', label: 'Leasing od', render: (c) => `${fmtMoney(rate(c.price))}/mies.`, sort: (c) => c.price, align: 'right' },
+  ]
+  const types = sub === 'vehicle' ? Object.values(VEHICLE_MODELS) : Object.values(TRAILER_MODELS)
+
+  return (
+    <>
+      <Filters>
+        <div className="tabs">
+          <button className={sub === 'vehicle' ? 'active' : ''} onClick={() => (setSub('vehicle'), setType(''))}>
+            Pojazdy <span className="count">{CATALOG_VEHICLES.length}</span>
+          </button>
+          <button className={sub === 'trailer' ? 'active' : ''} onClick={() => (setSub('trailer'), setType(''))}>
+            Naczepy <span className="count">{CATALOG_TRAILERS.length}</span>
+          </button>
+        </div>
+        <select value={type} onChange={(e) => setType(e.target.value)}>
+          <option value="">Wszystkie typy</option>
+          {types.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+            </option>
+          ))}
+        </select>
+        <span className="muted small">Ceny netto, nowe. Leasing od: wpłata {pct(DEFAULT_LEASE.down)}, {DEFAULT_LEASE.months} mies.</span>
+      </Filters>
+      {sub === 'vehicle' ? (
+        <DataTable
+          rows={CATALOG_VEHICLES.filter((c) => !type || c.type === type)}
+          columns={vehicleCols}
+          rowKey={(c) => c.id}
+          selectedKey={selected}
+          onRowClick={(c) => select('vehicle', c.id)}
+        />
+      ) : (
+        <DataTable
+          rows={CATALOG_TRAILERS.filter((c) => !type || c.type === type)}
+          columns={trailerCols}
+          rowKey={(c) => c.id}
+          selectedKey={selected}
+          onRowClick={(c) => select('trailer', c.id)}
+        />
+      )}
+      <p className="hint pad small">
+        {BRAND_DISCLAIMER} Ceny orientacyjne z ogłoszeń; „≈” to szacunek.
+      </p>
+    </>
+  )
+}
+
+function PriceCell({ price, est }: { price: number; est?: boolean }) {
+  return (
+    <span title={est ? 'Szacunek (brak ogłoszenia z ceną nowego egzemplarza)' : 'Z ogłoszeń dealerów (2025–2026)'}>
+      {est && '≈ '}
+      {fmtMoney(price)}
+    </span>
+  )
+}
+
+/** Formularz zakupu w panelu bocznym. */
+export function ShopDetails({ unit, id }: { unit: ShopUnit; id: string }) {
+  const balance = useGame((s) => s.balance)
+  const buy = useGame((s) => s.buy)
+  const [pay, setPay] = useState<'cash' | 'lease'>('lease')
+  const [choice, setChoice] = useState<LeaseChoice>(DEFAULT_LEASE)
+  const [error, setError] = useState<string | null>(null)
+  const c = unit === 'vehicle' ? CATALOG_VEHICLES.find((x) => x.id === id) : CATALOG_TRAILERS.find((x) => x.id === id)
+  if (!c) return null
+  const lease = leaseTerms(c.price, choice, 0)
+  const upfront = pay === 'cash' ? c.price : lease.down
+  const cls = unit === 'vehicle' ? VEHICLE_MODELS[(c as CatalogVehicle).type].cls : null
+  const insurance = insuranceDayFor(cls ?? 'trailer', c.price)
+
+  return (
+    <section className="card">
+      <h2>{makeModel(c)}</h2>
+      <p>
+        {unit === 'vehicle' ? VEHICLE_MODELS[(c as CatalogVehicle).type].name : TRAILER_MODELS[(c as CatalogTrailer).type].name}
+        {cls && cls !== 'tractor' && ` (${CLASS_NAMES[cls]})`}
+        <br />
+        <span className="muted">
+          {unit === 'vehicle' ? vehicleCap(c as CatalogVehicle) : trailerCap(c as CatalogTrailer)}
+          {unit === 'vehicle' && ` · spalanie ${fuelText(c as CatalogVehicle)}/100 km · kat. ${LICENSE_FOR_CLASS[cls!]}`}
+        </span>
+      </p>
+      <dl>
+        <dt>Cena netto</dt>
+        <dd>
+          <strong>{fmtMoney(c.price)}</strong> {c.est && <span className="muted">(szacunek)</span>}
+        </dd>
+        <dt>Ubezpieczenie</dt>
+        <dd>
+          ≈ {fmtMoney(Math.round(insurance))}/dobę <span className="muted">(OC + AC)</span>
+        </dd>
+      </dl>
+      <h3>Płatność</h3>
+      <div className="choice">
+        <label>
+          <input type="radio" checked={pay === 'lease'} onChange={() => setPay('lease')} /> Leasing
+        </label>
+        <label>
+          <input type="radio" checked={pay === 'cash'} onChange={() => setPay('cash')} /> Gotówka
+        </label>
+      </div>
+      {pay === 'lease' && (
+        <>
+          <div className="choice">
+            <label>
+              Wpłata własna{' '}
+              <select value={choice.down} onChange={(e) => setChoice({ ...choice, down: Number(e.target.value) })}>
+                {LEASE_DOWN_OPTIONS.map((d) => (
+                  <option key={d} value={d}>
+                    {pct(d)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Okres{' '}
+              <select value={choice.months} onChange={(e) => setChoice({ ...choice, months: Number(e.target.value) })}>
+                {LEASE_MONTHS_OPTIONS.map((m) => (
+                  <option key={m} value={m}>
+                    {m} mies.
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <dl>
+            <dt>Wpłata własna</dt>
+            <dd>{fmtMoney(lease.down)}</dd>
+            <dt>Rata</dt>
+            <dd>
+              <strong>{fmtMoney(lease.monthly)}</strong>/mies. <span className="muted">(naliczana co dobę, ≈ {fmtMoney(Math.round((lease.monthly * 12) / 365.25))})</span>
+            </dd>
+            <dt>Wykup</dt>
+            <dd>
+              {fmtMoney(lease.buyout)} <span className="muted">({pct(LEASE_BUYOUT)}, sam na koniec umowy)</span>
+            </dd>
+            <dt>Razem</dt>
+            <dd>
+              {fmtMoney(leaseTotal(lease))} <span className="muted">(oprocentowanie {pct(LEASE_RATE)} rocznie, szacunek)</span>
+            </dd>
+          </dl>
+        </>
+      )}
+      <div className="actions">
+        <button
+          className="primary"
+          disabled={upfront > balance}
+          onClick={() => {
+            setError(null)
+            try {
+              buy(unit, c.id, pay === 'cash' ? { kind: 'cash' } : { kind: 'lease', choice })
+            } catch (e) {
+              setError(e instanceof Error ? e.message : String(e))
+            }
+          }}
+        >
+          Kup za {fmtMoney(upfront)}
+          {pay === 'lease' && ' (wpłata)'}
+        </button>
+      </div>
+      {upfront > balance && <p className="error">Za mało środków (saldo {fmtMoney(balance)}).</p>}
+      {error && <p className="error">{error}</p>}
+      <p className="muted small">
+        Dostawa do bazy: {DELIVERY_MS ? `ok. ${Math.round(DELIVERY_MS / 3_600_000)} h` : 'od ręki'}. Numer boczny i rejestrację gra nada sama, możesz je potem zmienić.
+      </p>
+    </section>
+  )
+}
+
+/** Numer boczny, rejestracja, własność i sprzedaż: w szczegółach pojazdu albo naczepy. */
+export function Ownership({ u }: { u: Unit }) {
+  const now = useGameNow(5000)
+  const vehicles = useGame((s) => s.vehicles)
+  const sell = useGame((s) => s.sell)
+  const [error, setError] = useState<string | null>(null)
+  const f = u.unit.finance
+  const sale = saleTerms(f, now)
+  const why = u.kind === 'vehicle' ? cannotSellVehicle(u.unit) : cannotSellTrailer(u.unit, vehicles)
+
+  return (
+    <>
+      <h3>Rejestracja i własność</h3>
+      <dl>
+        <dt>Numer boczny</dt>
+        <dd>
+          <EditField u={u} field="name" />
+        </dd>
+        <dt>Rejestracja</dt>
+        <dd>
+          <EditField u={u} field="plate" />
+        </dd>
+        <dt>Model</dt>
+        <dd>{unitMakeModel(u)}</dd>
+        <dt>Własność</dt>
+        <dd>
+          <FinanceText f={f} now={now} />
+        </dd>
+        <dt>Wartość</dt>
+        <dd>
+          ≈ {fmtMoney(sale.value)} <span className="muted">(cena zakupu {fmtMoney(f.price)})</span>
+        </dd>
+      </dl>
+      <div className="actions">
+        <button
+          disabled={!!why}
+          title={why ?? undefined}
+          onClick={() => {
+            const msg = sale.payoff
+              ? `Sprzedać ${u.unit.name} (${u.unit.plate}) za ${fmtMoney(sale.value)}? Spłata leasingu: ${fmtMoney(sale.payoff)}, na konto: ${fmtMoney(sale.net, true)}.`
+              : `Sprzedać ${u.unit.name} (${u.unit.plate}) za ${fmtMoney(sale.value)}?`
+            if (!confirm(msg)) return
+            setError(null)
+            try {
+              sell(u.kind, u.unit.id)
+            } catch (e) {
+              setError(e instanceof Error ? e.message : String(e))
+            }
+          }}
+        >
+          Sprzedaj
+        </button>
+      </div>
+      <p className="muted small">
+        {why
+          ? `Sprzedać można w bazie, bez zadań i bez podpiętej naczepy: teraz ${why}.`
+          : sale.payoff
+            ? `Na konto: ${fmtMoney(sale.net, true)} (wartość minus spłata leasingu ${fmtMoney(sale.payoff)}).`
+            : `Na konto: ${fmtMoney(sale.value, true)}.`}
+      </p>
+      {error && <p className="error">{error}</p>}
+    </>
+  )
+}
+
+function FinanceText({ f, now }: { f: Finance; now: number }) {
+  if (!f.lease) return <>własny</>
+  const l = f.lease
+  return (
+    <>
+      leasing: {fmtMoney(l.monthly)}/mies. do {fmtDate(l.endsAt)}
+      <span className="muted">
+        {' '}
+        (od {fmtDate(f.since)}, {l.months} mies., zostało {Math.max(0, Math.ceil((l.endsAt - now) / MONTH))}; wpłata {fmtMoney(l.down)}, wykup{' '}
+        {fmtMoney(l.buyout)})
+      </span>
+    </>
+  )
+}
+
+function EditField({ u, field }: { u: Unit; field: 'name' | 'plate' }) {
+  const rename = useGame((s) => s.renameUnit)
+  const [edit, setEdit] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const value = u.unit[field]
+  if (edit === null) {
+    return (
+      <>
+        <strong>{value}</strong>{' '}
+        <button className="link small" onClick={() => setEdit(value)}>
+          zmień
+        </button>
+      </>
+    )
+  }
+  const save = () => {
+    try {
+      rename(u.kind, u.unit.id, field, edit)
+      setEdit(null)
+      setError(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    }
+  }
+  return (
+    <>
+      <span className="inline-edit">
+        <input
+          autoFocus
+          value={edit}
+          maxLength={field === 'plate' ? 10 : 12}
+          onChange={(e) => setEdit(field === 'plate' ? e.target.value.toUpperCase() : e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') save()
+            if (e.key === 'Escape') setEdit(null)
+          }}
+        />
+        <button className="mini" onClick={save}>
+          OK
+        </button>
+        <button className="mini" onClick={() => (setEdit(null), setError(null))}>
+          ✕
+        </button>
+      </span>
+      {error && <div className="error">{error}</div>}
+    </>
+  )
+}
+
+/** Ustawienie wyróżnika tablic nowych pojazdów (w panelu bazy). */
+export function PlatePrefixSetting() {
+  const base = useGame((s) => s.base)
+  const prefix = useGame((s) => s.platePrefix)
+  const setPrefix = useGame((s) => s.setPlatePrefix)
+  const [text, setText] = useState(prefix)
+  const suggested = suggestPlatePrefix(base.id)
+  return (
+    <>
+      <h3>Rejestracja nowych pojazdów</h3>
+      <div className="choice">
+        <label>
+          Wyróżnik{' '}
+          <input className="narrow" value={text} maxLength={3} onChange={(e) => setText(e.target.value.toUpperCase())} />
+        </label>
+        <button className="mini" disabled={!text.trim() || text === prefix} onClick={() => setPrefix(text)}>
+          Zapisz
+        </button>
+        {suggested && suggested !== prefix && (
+          <button className="link small" onClick={() => (setText(suggested), setPrefix(suggested))}>
+            użyj {suggested} ({base.name})
+          </button>
+        )}
+      </div>
+      <p className="muted small">
+        Nowe pojazdy i naczepy dostaną numer „{prefix} …” z losową resztą. {suggested ? `Dla bazy ${base.name} podpowiadamy ${suggested}.` : ''} Numer
+        każdego pojazdu możesz zmienić w jego szczegółach.
+      </p>
+    </>
+  )
+}
+
+/** Kupione pojazdy i naczepy w drodze do bazy (nad tabelą floty). */
+export function Deliveries() {
+  const now = useGameNow(5000)
+  const deliveries = useGame((s) => s.deliveries)
+  if (!deliveries.length) return null
+  return (
+    <p className="hint pad">
+      W dostawie:{' '}
+      {deliveries.map((d, i) => (
+        <span key={d.unit.id}>
+          {i > 0 && ', '}
+          {d.unit.name} {unitMakeModel(d)} ({d.unit.plate}), do bazy {fmtWhen(d.readyAt, now)}
+        </span>
+      ))}
+    </p>
+  )
+}

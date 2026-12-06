@@ -5,17 +5,19 @@ import { haversineM } from '../sim/geo'
 import { queueEnd, vehicleView } from '../sim/job'
 import { REACH_NAMES } from '../sim/market'
 import type { Body, Capacity } from '../sim/vehicles'
-import { LEDGER_NAMES, type LedgerEntry, fleetDailyCost, isFlatPrice, ledgerSums } from '../sim/money'
+import { LEDGER_NAMES, type LedgerEntry, isFlatPrice, ledgerSums } from '../sim/money'
+import { type Unit, fleetDaily } from '../sim/ownership'
 import { BODY_NAMES, TRAILER_MODELS, VEHICLE_MODELS, trailerModel, vehicleModel } from '../sim/vehicles'
 import type { LngLat, Offer, Order, Reach, Trailer, Vehicle } from '../sim/types'
-import { useGame, useGameNow } from '../store/game'
+import { unitMakeModel, useGame, useGameNow } from '../store/game'
 import { DataTable, type Column } from './DataTable'
 import { Filters, LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, trailerCapText, trailerStatus, useMarket } from './common'
 import { BasketTab, BasketToggle, TownLink } from './Basket'
 import { DriversTab } from './Drivers'
+import { Deliveries, ShopTab } from './Shop'
 import { fmtDuration, fmtMoney, fmtRate, fmtTons, fmtWhen, fmtWindow, timeRange } from './format'
 
-type Tab = 'market' | 'basket' | 'orders' | 'fleet' | 'finance'
+type Tab = 'market' | 'basket' | 'orders' | 'fleet' | 'shop' | 'finance'
 type Size = 'min' | 'mid' | 'max'
 
 /** Dolny panel na mapie: giełda, moje zlecenia, flota. */
@@ -55,6 +57,9 @@ export function Drawer() {
           <button className={tab === 'fleet' ? 'active' : ''} onClick={() => pick('fleet')}>
             Flota
           </button>
+          <button className={tab === 'shop' ? 'active' : ''} onClick={() => pick('shop')} title="Zakup pojazdów i naczep">
+            Sklep
+          </button>
           <button className={tab === 'finance' ? 'active' : ''} onClick={() => pick('finance')}>
             Finanse
           </button>
@@ -73,6 +78,7 @@ export function Drawer() {
           {tab === 'basket' && <BasketTab now={now} onTown={searchLoads} />}
           {tab === 'orders' && <OrdersTab now={now} onTown={searchLoads} />}
           {tab === 'fleet' && <FleetTab />}
+          {tab === 'shop' && <ShopTab />}
           {tab === 'finance' && <FinanceTab now={now} />}
         </div>
       )}
@@ -483,6 +489,7 @@ function FleetTab() {
           </button>
         </div>
       </Filters>
+      {sub !== 'drivers' && <Deliveries />}
       {sub === 'vehicles' && <VehiclesTable />}
       {sub === 'trailers' && <TrailersTable />}
       {sub === 'drivers' && <DriversTab />}
@@ -501,8 +508,19 @@ function VehiclesTable() {
   const trailerOf = (v: Vehicle) => trailers.find((t) => t.id === v.trailerId) ?? null
 
   const columns: Column<Vehicle>[] = [
-    { key: 'name', label: 'Pojazd', render: (v) => <strong>{v.name}</strong>, sort: (v) => v.name },
-    { key: 'model', label: 'Model', render: (v) => vehicleModel(v).name, sort: (v) => v.model },
+    { key: 'name', label: 'Nr', render: (v) => <strong>{v.name}</strong>, sort: (v) => v.name },
+    { key: 'plate', label: 'Rejestracja', render: (v) => <span className="nowrap">{v.plate}</span>, sort: (v) => v.plate },
+    {
+      key: 'model',
+      label: 'Model',
+      render: (v) => (
+        <>
+          {unitMakeModel({ kind: 'vehicle', unit: v })}
+          <div className="sub">{vehicleModel(v).name}</div>
+        </>
+      ),
+      sort: (v) => v.model,
+    },
     {
       key: 'trailer',
       label: 'Naczepa',
@@ -577,8 +595,19 @@ function TrailersTable() {
   const select = useGame((s) => s.selectTrailer)
 
   const columns: Column<Trailer>[] = [
-    { key: 'name', label: 'Naczepa', render: (t) => <strong>{t.name}</strong>, sort: (t) => t.name },
-    { key: 'model', label: 'Typ', render: (t) => trailerModel(t).name, sort: (t) => t.model },
+    { key: 'name', label: 'Nr', render: (t) => <strong>{t.name}</strong>, sort: (t) => t.name },
+    { key: 'plate', label: 'Rejestracja', render: (t) => <span className="nowrap">{t.plate}</span>, sort: (t) => t.plate },
+    {
+      key: 'model',
+      label: 'Model',
+      render: (t) => (
+        <>
+          {unitMakeModel({ kind: 'trailer', unit: t })}
+          <div className="sub">{trailerModel(t).name}</div>
+        </>
+      ),
+      sort: (t) => t.model,
+    },
     { key: 'cap', label: 'Zabudowa i ładowność', render: (t) => trailerCapText(t) },
     {
       key: 'status',
@@ -607,8 +636,15 @@ function FinanceTab({ now }: { now: number }) {
   const vehicles = useGame((s) => s.vehicles)
   const trailers = useGame((s) => s.trailers)
   const drivers = useGame((s) => s.drivers)
+  const deliveries = useGame((s) => s.deliveries)
   const midnight = new Date(now).setHours(0, 0, 0, 0)
   const today = ledgerSums(ledger, midnight)
+  const units: Unit[] = [
+    ...vehicles.map((unit): Unit => ({ kind: 'vehicle', unit })),
+    ...trailers.map((unit): Unit => ({ kind: 'trailer', unit })),
+    ...deliveries,
+  ]
+  const daily = fleetDaily(units, now)
   const columns: Column<LedgerEntry>[] = [
     { key: 'at', label: 'Kiedy', render: (e) => <span className="nowrap">{fmtWhen(e.at, now)}</span>, sort: (e) => e.at },
     { key: 'kind', label: 'Rodzaj', render: (e) => LEDGER_NAMES[e.kind], sort: (e) => e.kind },
@@ -635,10 +671,15 @@ function FinanceTab({ now }: { now: number }) {
         {tile('Dziś: paliwo', today.fuel)}
         {tile('Dziś: kierowcy', today.staff)}
         {tile('Dziś: kary', today.penalty)}
+        {tile('Dziś: zakup i sprzedaż', today.fleet)}
         {tile('Dziś: wynik', today.total)}
         <div>
-          <span>Koszty stałe floty</span>
-          <strong>{fmtMoney(fleetDailyCost(vehicles, trailers))} / dobę</strong>
+          <span>Raty leasingowe</span>
+          <strong>{fmtMoney(daily.lease)} / dobę</strong>
+        </div>
+        <div>
+          <span>Ubezpieczenie floty</span>
+          <strong>{fmtMoney(daily.insurance)} / dobę</strong>
         </div>
         <div>
           <span>Pensje kierowców</span>
@@ -649,7 +690,7 @@ function FinanceTab({ now }: { now: number }) {
         rows={ledger}
         columns={columns}
         rowKey={(e) => `${e.at}-${e.kind}-${e.text}-${e.amount}`}
-        empty="Brak operacji. Pierwsze wpływy po dostarczeniu zlecenia, koszty stałe i pensje o północy."
+        empty="Brak operacji. Pierwsze wpływy po dostarczeniu zlecenia; raty, ubezpieczenie i pensje o północy."
       />
     </>
   )

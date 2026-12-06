@@ -40,7 +40,7 @@ describe('cannotCarry', () => {
     expect(cannotCarry(cap, order({ pallets: 19 }))).toContain('palet')
   })
   it('ciągnik bez naczepy nie zabierze nic', () => {
-    expect(cannotCarry(capacityOf({ ...byName('CIĄ-01'), trailerId: null }, null), order({}))).toBe('brak naczepy')
+    expect(cannotCarry(capacityOf({ ...byName('301'), trailerId: null }, null), order({}))).toBe('brak naczepy')
   })
 })
 
@@ -83,7 +83,7 @@ describe('dispatchOptions', () => {
     const opts = dispatchOptions(order(SILO), vehicles, trailers, 0)
     expect(opts.length).toBe(vehicles.length)
     expect(opts.every((o) => o.problem)).toBe(true)
-    expect(opts.find((o) => o.vehicleId === byName('CIĄ-01').id)).toMatchObject({ trailerId: 't1' })
+    expect(opts.find((o) => o.vehicleId === byName('301').id)).toMatchObject({ trailerId: 't1' })
   })
   it('zajęty pojazd też jest propozycją: wolny od końca kolejki', () => {
     const { vehicles, trailers } = fleet()
@@ -94,8 +94,8 @@ describe('dispatchOptions', () => {
   })
   it('ciągnik jadący po naczepę pasuje z nią (zlecenie trafi do kolejki po podpięciu)', () => {
     const { vehicles, trailers } = fleet()
-    const fetching = withJobs(vehicles, 'CIĄ-01', [fetchJob('t5', DEFAULT_BASE.pos)])
-    const opt = dispatchOptions(order(SILO), fetching, trailers, 0).find((o) => o.vehicleId === byName('CIĄ-01').id)!
+    const fetching = withJobs(vehicles, '301', [fetchJob('t5', DEFAULT_BASE.pos)])
+    const opt = dispatchOptions(order(SILO), fetching, trailers, 0).find((o) => o.vehicleId === byName('301').id)!
     expect(opt).toMatchObject({ trailerId: 't5', problem: null })
     expect(opt.from.at).toBe(5000)
   })
@@ -106,34 +106,34 @@ describe('swapOptions', () => {
     const { vehicles, trailers } = fleet()
     const swaps = swapOptions(order(SILO), vehicles, trailers)
     expect(swaps.map((s) => [s.vehicleId, s.trailerId, s.here])).toEqual([
-      [byName('CIĄ-01').id, 't5', true],
-      [byName('CIĄ-02').id, 't5', true],
+      [byName('301').id, 't5', true],
+      [byName('302').id, 't5', true],
     ])
   })
   it('pomija ciągnik z zadaniami i naczepę, po którą ktoś już jedzie', () => {
     const { vehicles, trailers } = fleet()
-    const busy = withJobs(vehicles, 'CIĄ-01', [fetchJob('t5', DEFAULT_BASE.pos)])
+    const busy = withJobs(vehicles, '301', [fetchJob('t5', DEFAULT_BASE.pos)])
     expect(swapOptions(order(SILO), busy, trailers)).toEqual([])
   })
   it('ciągnik daleko od naczepy: najpierw dojazd', () => {
     const { vehicles, trailers } = fleet()
-    const away = vehicles.map((v) => (v.name === 'CIĄ-02' ? { ...v, pos: GDANSK, atBase: false } : v))
+    const away = vehicles.map((v) => (v.name === '302' ? { ...v, pos: GDANSK, atBase: false } : v))
     const swaps = swapOptions(order(SILO), away, trailers)
-    expect(swaps[0]).toMatchObject({ vehicleId: byName('CIĄ-01').id, here: true, estMs: 0 })
-    expect(swaps[1]).toMatchObject({ vehicleId: byName('CIĄ-02').id, here: false })
+    expect(swaps[0]).toMatchObject({ vehicleId: byName('301').id, here: true, estMs: 0 })
+    expect(swaps[1]).toMatchObject({ vehicleId: byName('302').id, here: false })
     expect(swaps[1].estMs).toBeGreaterThan(3 * 3_600_000)
   })
   it('nie proponuje przepięcia, gdy obecny zestaw już pasuje', () => {
     const { vehicles, trailers } = fleet()
-    expect(swapOptions(order({ weightKg: 20000 }), vehicles, trailers).map((s) => s.vehicleId)).not.toContain(byName('CIĄ-01').id)
+    expect(swapOptions(order({ weightKg: 20000 }), vehicles, trailers).map((s) => s.vehicleId)).not.toContain(byName('301').id)
   })
 })
 
 describe('queueEnd a naczepa', () => {
   it('po zadaniu `trailer` ciągnik ma nową naczepę, a ona jest zarezerwowana', () => {
     const { vehicles, trailers } = fleet()
-    const fetching = withJobs(vehicles, 'CIĄ-01', [fetchJob('t5', DEFAULT_BASE.pos)])
-    const v = fetching.find((x) => x.name === 'CIĄ-01')!
+    const fetching = withJobs(vehicles, '301', [fetchJob('t5', DEFAULT_BASE.pos)])
+    const v = fetching.find((x) => x.name === '301')!
     expect(queueEnd(v, 0)).toMatchObject({ trailerId: 't5', atBase: true })
     expect(isTrailerFree(trailers.find((t) => t.id === 't5')!, fetching)).toBe(false)
     expect(isTrailerFree(trailers.find((t) => t.id === 't4')!, fetching)).toBe(true)
@@ -143,7 +143,7 @@ describe('queueEnd a naczepa', () => {
 describe('coupleTrailer', () => {
   it('zamienia naczepę: stara zostaje wolna w tym miejscu, nowa jest podpięta', () => {
     const { vehicles, trailers } = fleet()
-    const tractor = byName('CIĄ-01')
+    const tractor = byName('301')
     const next = coupleTrailer(vehicles, trailers, tractor.id, 't4')
     expect(next.vehicles.find((v) => v.id === tractor.id)!.trailerId).toBe('t4')
     expect(next.trailers.find((t) => t.id === 't4')!.vehicleId).toBe(tractor.id)
@@ -151,10 +151,10 @@ describe('coupleTrailer', () => {
   })
   it('nie pozwala zabrać cudzej naczepy, przepinać z zadaniami ani gdy naczepa stoi gdzie indziej', () => {
     const { vehicles, trailers } = fleet()
-    const id = byName('CIĄ-01').id
+    const id = byName('301').id
     expect(() => coupleTrailer(vehicles, trailers, id, 't2')).toThrow()
-    expect(() => coupleTrailer(vehicles, trailers, byName('BUS-01').id, 't4')).toThrow()
-    expect(() => coupleTrailer(withJobs(vehicles, 'CIĄ-01', [fetchJob('t5', DEFAULT_BASE.pos)]), trailers, id, 't4')).toThrow()
+    expect(() => coupleTrailer(vehicles, trailers, byName('101').id, 't4')).toThrow()
+    expect(() => coupleTrailer(withJobs(vehicles, '301', [fetchJob('t5', DEFAULT_BASE.pos)]), trailers, id, 't4')).toThrow()
     const far = vehicles.map((v) => (v.id === id ? { ...v, pos: GDANSK, atBase: false } : v))
     expect(() => coupleTrailer(far, trailers, id, 't4')).toThrow()
     // Odpinanie bez podpinania: na razie tylko w bazie.
@@ -165,7 +165,7 @@ describe('coupleTrailer', () => {
 describe('swapTrailer', () => {
   it('stara naczepa zostaje w miejscu podpięcia nowej', () => {
     const { vehicles, trailers } = fleet()
-    const id = byName('CIĄ-01').id
+    const id = byName('301').id
     const spot = { pos: GDANSK, atBase: false, locName: 'Gdańsk' }
     const next = swapTrailer(vehicles, trailers, id, 't4', spot)
     expect(next.trailers.find((t) => t.id === 't1')).toMatchObject({ vehicleId: null, ...spot })

@@ -17,9 +17,10 @@ import {
   trailerModel,
   vehicleModel,
 } from '../sim/vehicles'
-import { useGame, useGameNow } from '../store/game'
+import { unitMakeModel, useGame, useGameNow } from '../store/game'
 import { BasketToggle } from './Basket'
 import { DriverDetails, PhaseRests, VehicleDriver } from './Drivers'
+import { Ownership, PlatePrefixSetting, ShopDetails } from './Shop'
 import { LateBadges, StageBadge, bodiesText, capText, cargoText, trailerCapText, trailerStatus, unitText } from './common'
 import { fmtDateTime, fmtDuration, fmtKm, fmtMoney, fmtRate, fmtTime, fmtWhen, fmtWindow } from './format'
 import { cancelPenalty, fuelFor, fuelL100, isFlatPrice, jobFuel, jobLatePenalty } from '../sim/money'
@@ -34,6 +35,7 @@ export function Sidebar() {
       {selection?.kind === 'trailer' && <TrailerDetails id={selection.id} />}
       {selection?.kind === 'driver' && <DriverDetails id={selection.id} />}
       {selection?.kind === 'base' && <BaseDetails />}
+      {selection?.kind === 'shop' && <ShopDetails key={selection.id} unit={selection.unit} id={selection.id} />}
       {!selection && <p className="hint">Wybierz ofertę z giełdy, swoje zlecenie albo pojazd.</p>}
       <EventLog />
     </aside>
@@ -462,8 +464,12 @@ function VehicleDetails({ id }: { id: string }) {
 
   return (
     <section className="card">
-      <h2>{v.name}</h2>
+      <h2>
+        {v.name} <span className="plate">{v.plate}</span>
+      </h2>
       <p>
+        {unitMakeModel({ kind: 'vehicle', unit: v })}
+        <br />
         {model.name}
         {model.cls !== 'tractor' && ` (${CLASS_NAMES[model.cls]})`}
         {trailer && (
@@ -486,6 +492,7 @@ function VehicleDetails({ id }: { id: string }) {
       {vehicleModel(v).cls === 'tractor' && <TrailerPicker v={v} />}
       <ReturnToBase v={v} now={now} />
       <VehicleDriver v={v} now={now} />
+      <Ownership u={{ kind: 'vehicle', unit: v }} />
     </section>
   )
 }
@@ -667,8 +674,12 @@ function TrailerDetails({ id }: { id: string }) {
     .sort((a, b) => estDriveMs(a, a.pos, t.pos) - estDriveMs(b, b.pos, t.pos))
   return (
     <section className="card">
-      <h2>{t.name}</h2>
+      <h2>
+        {t.name} <span className="plate">{t.plate}</span>
+      </h2>
       <p>
+        {unitMakeModel({ kind: 'trailer', unit: t })}
+        <br />
         {trailerModel(t).name}
         <br />
         <span className="muted">{trailerCapText(t)}</span>
@@ -722,6 +733,7 @@ function TrailerDetails({ id }: { id: string }) {
           {tractors.length === 0 && <p className="hint">Brak ciągników bez zadań. Zmienić naczepę może tylko ciągnik z pustą kolejką.</p>}
         </>
       )}
+      <Ownership u={{ kind: 'trailer', unit: t }} />
     </section>
   )
 }
@@ -763,6 +775,7 @@ function BaseDetails() {
           </li>
         ))}
       </ul>
+      <PlatePrefixSetting />
     </section>
   )
 }

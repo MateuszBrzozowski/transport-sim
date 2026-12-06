@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { startingFleet } from '../data/fleet'
+import { catalogTrailer, catalogVehicle, makeModel } from '../data/catalog'
+import { defaultPlatePrefix, startingFleet } from '../data/fleet'
+import { normalizePlate, normalizePrefix, randomPlate } from '../data/plates'
 import { DEFAULT_BASE, nearestTown } from '../data/places'
 import { fetchRoute } from '../routing/osrm'
 import { type ClockState, gameTime, realtimeClock, withSpeed } from '../sim/clock'
@@ -9,19 +11,12 @@ import { acceptOffer, cancelTerms, findJob, planLateness } from '../sim/contract
 import { activeCandidates, canDrive, hireCandidate, NIGHT_AWAY, startingDrivers } from '../sim/drivers'
 import type { Hos } from '../sim/hos'
 import { atBaseAt, buildPhases, cutQueue, firstDrive, hosAt, isLoaded, jobDepartsAt, jobEndsAt, jobEndsAtBase, phaseEndPos, queueEnd } from '../sim/job'
-import {
-  type LedgerEntry,
-  START_BALANCE,
-  cancelPenalty,
-  fixedCharges,
-  fleetDailyCost,
-  jobFuel,
-  jobLatePenalty,
-} from '../sim/money'
+import { type LedgerEntry, START_BALANCE, cancelPenalty, fixedCharges, jobFuel, jobLatePenalty } from '../sim/money'
+import { DELIVERY_MS, type Delivery, type Payment, type Unit, fleetCharges, nextSideNo, purchase, saleTerms, unitCosts } from '../sim/ownership'
 import { isOnMarket, offerById } from '../sim/market'
 import { approachNeeds, firstMovable, orderPhases, rebuildQueue } from '../sim/queue'
 import type { Driver, GameEvent, Job, LngLat, Offer, Order, Place, Route, Trailer, Vehicle } from '../sim/types'
-import { capacityOf, cannotCarry, coupleTrailer, isIdleTractor, isTrailerFree, routeFor, samePlace, swapTrailer } from '../sim/vehicles'
+import { capacityOf, cannotCarry, coupleTrailer, isIdleTractor, isTrailerFree, routeFor, samePlace, swapTrailer, vehicleModel } from '../sim/vehicles'
 
 export type Fetch<T> =
   | { status: 'loading' }
@@ -49,6 +44,8 @@ export type Selection =
   | { kind: 'trailer'; id: string }
   | { kind: 'driver'; id: string }
   | { kind: 'base' }
+  /** Model ze sklepu (formularz zakupu). */
+  | { kind: 'shop'; unit: 'vehicle' | 'trailer'; id: string }
   | null
 
 /** Ile powiadomień trzymamy naraz (starsze wypadają; wszystko jest też w dzienniku zdarzeń). */
@@ -79,8 +76,12 @@ interface GameState {
   balance: number
   /** Operacje na koncie, najnowsze na początku. */
   ledger: LedgerEntry[]
-  /** Do kiedy naliczono koszty stałe (naliczamy o północy). */
+  /** Do kiedy naliczono koszty floty: ubezpieczenie i leasing (naliczamy o północy). */
   fixedPaidUntil: number
+  /** Wyróżnik tablic rejestracyjnych nowych pojazdów, np. „EL”. */
+  platePrefix: string
+  /** Kupione pojazdy i naczepy w drodze do bazy. */
+  deliveries: Delivery[]
   /** Wyjazd przy przydziale zlecenia: tak, żeby zdążyć na okno załadunku (true), albo od razu. Zapamiętany wybór gracza. */
   departOnTime: boolean
   /** Koszyk na giełdzie: id ofert odłożonych do planowania (nic nie jest jeszcze wzięte). */
@@ -134,6 +135,14 @@ interface GameState {
   fireDriver(driverId: string): void
   /** Przypisuje kierowcę do pojazdu (null = zdejmuje z pojazdu). Tylko w bazie, gdy pojazd nie ma zadań. */
   assignDriver(driverId: string, vehicleId: string | null): void
+  /** Kupuje pojazd albo naczepę ze sklepu; zwraca id albo rzuca błąd (np. brak środków). */
+  buy(unit: 'vehicle' | 'trailer', catalogId: string, payment: Payment): string
+  /** Sprzedaje pojazd albo naczepę (w bazie, bez zadań i bez podpięcia). */
+  sell(unit: 'vehicle' | 'trailer', id: string): void
+  /** Zmienia numer boczny albo rejestrację; rzuca błąd, gdy pusty albo zajęty. */
+  renameUnit(unit: 'vehicle' | 'trailer', id: string, field: 'name' | 'plate', value: string): void
+  setPlatePrefix(prefix: string): void
+  selectShop(unit: 'vehicle' | 'trailer', id: string): void
   setSpeed(speed: number): void
   settle(gameNow: number): void
   dismissNotice(id: number): void
@@ -153,7 +162,35 @@ const routeCache = new Map<string, Route>()
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const placeName = (pos: LngLat) => nearestTown(pos).name
 
-export const nowInGame = () => gameTime(useGame.getState().clock, Date.now())
+export const nowInGame = (): number => gameTime(useGame.getState().clock, Date.now())
+
+/** Pojazdy i naczepy floty jako jednostki do kosztów. */
+const fleetUnits = (vehicles: Vehicle[], trailers: Trailer[]): Unit[] => [
+  ...vehicles.map((unit): Unit => ({ kind: 'vehicle', unit })),
+  ...trailers.map((unit): Unit => ({ kind: 'trailer', unit })),
+]
+
+/** Marka i model jednostki, np. „Volvo FH 500 4x2”. */
+export const unitMakeModel = (u: Unit) => makeModel(u.kind === 'vehicle' ? catalogVehicle(u.unit.catalogId) : catalogTrailer(u.unit.catalogId))
+
+/** Np. „303 Volvo FH 500 4x2 (EL 4K21X)”. */
+const unitLabel = (u: Unit) => `${u.unit.name} ${unitMakeModel(u)} (${u.unit.plate})`
+
+/** Czy pojazd można sprzedać; powód, gdy nie. */
+export function cannotSellVehicle(v: Vehicle): string | null {
+  if (v.jobs.length) return 'ma zadania w kolejce'
+  if (!v.atBase) return 'nie stoi w bazie'
+  if (v.trailerId) return 'ma podpiętą naczepę (najpierw odepnij)'
+  return null
+}
+
+/** Czy naczepę można sprzedać; powód, gdy nie. */
+export function cannotSellTrailer(t: Trailer, vehicles: Vehicle[]): string | null {
+  if (t.vehicleId) return 'jest podpięta do ciągnika'
+  if (!isTrailerFree(t, vehicles)) return 'ciągnik jedzie po nią'
+  if (!t.atBase) return 'nie stoi w bazie'
+  return null
+}
 
 /** Zlecenie z listy gracza albo oferta z giełdy o tym id. */
 export function findOrderOrOffer(id: string): Order | Offer | null {
@@ -177,8 +214,8 @@ export function driverLocked(d: Driver, vehicles: Vehicle[]): string | null {
 
 function initialState(now: number) {
   const base = DEFAULT_BASE
-  const { vehicles, trailers } = startingFleet(base)
   const seed = Math.floor(Math.random() * 2 ** 31)
+  const { vehicles, trailers } = startingFleet(base, now, seed)
   return {
     clock: realtimeClock(now),
     base,
@@ -192,6 +229,8 @@ function initialState(now: number) {
     balance: START_BALANCE,
     ledger: [] as LedgerEntry[],
     fixedPaidUntil: now,
+    platePrefix: defaultPlatePrefix(base),
+    deliveries: [] as Delivery[],
     departOnTime: true,
     basket: [] as string[],
     basketVehicleId: null as string | null,
@@ -664,6 +703,99 @@ export const useGame = create<GameState>()(
           })
         },
 
+        buy: (unit, catalogId, payment) => {
+          const { vehicles, trailers, deliveries, base, platePrefix, balance } = get()
+          const c = unit === 'vehicle' ? catalogVehicle(catalogId) : catalogTrailer(catalogId)
+          const now = nowInGame()
+          const { finance, upfront } = purchase(c.price, payment, now)
+          if (upfront > balance) throw new Error(`Za mało środków: potrzeba ${upfront} zł`)
+          const all = [...fleetUnits(vehicles, trailers), ...deliveries]
+          const cls = unit === 'vehicle' ? vehicleModel({ model: catalogVehicle(catalogId).type } as Vehicle).cls : 'trailer'
+          const id = `${unit === 'vehicle' ? 'v' : 't'}-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+          const owned = {
+            id,
+            name: nextSideNo(cls, new Set(all.map((u) => u.unit.name))),
+            catalogId,
+            plate: randomPlate(platePrefix, Math.random, new Set(all.map((u) => u.unit.plate))),
+            finance,
+            pos: base.pos,
+            atBase: true,
+            locName: base.name,
+          }
+          const d: Delivery =
+            unit === 'vehicle'
+              ? { kind: 'vehicle', readyAt: now + DELIVERY_MS, unit: { ...owned, model: catalogVehicle(catalogId).type, trailerId: null, jobs: [], loggedPhase: -1 } }
+              : { kind: 'trailer', readyAt: now + DELIVERY_MS, unit: { ...owned, model: catalogTrailer(catalogId).type, vehicleId: null } }
+          const how = finance.lease ? `leasing, wpłata własna` : 'gotówka'
+          set({ deliveries: [...deliveries, d] })
+          book({ at: now, amount: -upfront, kind: 'fleet', text: `Zakup: ${unitLabel(d)}, ${how}` })
+          log({ at: now, text: `Kupiono ${unitLabel(d)} (${how}), dostawa do bazy ${DELIVERY_MS ? new Date(d.readyAt).toLocaleString('pl-PL') : 'od ręki'}` })
+          get().settle(now)
+          // Od ręki: od razu pokazujemy nowy pojazd; inaczej zostaje formularz (pojazd widać we flocie „W dostawie”).
+          if (get().deliveries.every((x) => x.unit.id !== id)) set({ selection: { kind: unit, id } })
+          return id
+        },
+
+        sell: (unit, id) => {
+          const { vehicles, trailers, fixedPaidUntil } = get()
+          const now = nowInGame()
+          let u: Unit
+          if (unit === 'vehicle') {
+            const v = vehicles.find((x) => x.id === id)
+            if (!v || isBusy(id)) return
+            const why = cannotSellVehicle(v)
+            if (why) throw new Error(`Nie można sprzedać: ${why}`)
+            u = { kind: 'vehicle', unit: v }
+          } else {
+            const t = trailers.find((x) => x.id === id)
+            if (!t) return
+            const why = cannotSellTrailer(t, vehicles)
+            if (why) throw new Error(`Nie można sprzedać: ${why}`)
+            u = { kind: 'trailer', unit: t }
+          }
+          const sale = saleTerms(u.unit.finance, now)
+          // Koszty od ostatniej północy do sprzedaży (potem jednostki już nie ma w rozliczeniu).
+          const cost = unitCosts(u, fixedPaidUntil, now)
+          const entries: LedgerEntry[] = [
+            { at: now, amount: sale.value, kind: 'fleet', text: `Sprzedaż: ${unitLabel(u)}` },
+          ]
+          if (sale.payoff) entries.push({ at: now, amount: -sale.payoff, kind: 'fleet', text: `Spłata leasingu przy sprzedaży: ${u.unit.name}` })
+          if (Math.round(cost.insurance)) entries.push({ at: now, amount: -Math.round(cost.insurance), kind: 'fixed', text: `Ubezpieczenie do sprzedaży: ${u.unit.name}` })
+          if (Math.round(cost.lease)) entries.push({ at: now, amount: -Math.round(cost.lease), kind: 'lease', text: `Rata leasingu do sprzedaży: ${u.unit.name}` })
+          set({
+            vehicles: vehicles.filter((x) => x.id !== id),
+            trailers: trailers.filter((x) => x.id !== id),
+            drivers: get().drivers.map((d) => (d.vehicleId === id ? { ...d, vehicleId: null } : d)),
+            basketVehicleId: get().basketVehicleId === id ? null : get().basketVehicleId,
+            selection: null,
+            plan: null,
+          })
+          book(...entries)
+          log({ at: now, text: `Sprzedano ${unitLabel(u)} za ${sale.value} zł${sale.payoff ? `, spłata leasingu ${sale.payoff} zł` : ''}` })
+        },
+
+        renameUnit: (unit, id, field, value) => {
+          const { vehicles, trailers, deliveries } = get()
+          const next = field === 'plate' ? normalizePlate(value) : value.trim().slice(0, 12)
+          if (!next) throw new Error(field === 'plate' ? 'Podaj numer rejestracyjny' : 'Podaj numer boczny')
+          const others = [...fleetUnits(vehicles, trailers), ...deliveries].filter((u) => u.unit.id !== id)
+          if (others.some((u) => u.unit[field].toUpperCase() === next.toUpperCase())) {
+            throw new Error(field === 'plate' ? `Numer ${next} ma już inny pojazd` : `Numer boczny ${next} jest już zajęty`)
+          }
+          const old = (unit === 'vehicle' ? vehicles : trailers).find((x) => x.id === id)
+          if (!old || old[field] === next) return
+          if (unit === 'vehicle') set({ vehicles: vehicles.map((x) => (x.id === id ? { ...x, [field]: next } : x)) })
+          else set({ trailers: trailers.map((x) => (x.id === id ? { ...x, [field]: next } : x)) })
+          log({ at: nowInGame(), text: `${old.name}: ${field === 'plate' ? `nowa rejestracja ${next} (była ${old.plate})` : `nowy numer boczny ${next}`}` })
+        },
+
+        setPlatePrefix: (prefix) => {
+          const p = normalizePrefix(prefix)
+          if (p) set({ platePrefix: p })
+        },
+
+        selectShop: (unit, id) => set({ selection: { kind: 'shop', unit, id }, plan: null }),
+
         setSpeed: (speed) => set({ clock: withSpeed(get().clock, speed, Date.now()) }),
 
         /** Rozlicza etapy, które minęły (także gdy karta była zamknięta), i pilnuje terminów. */
@@ -755,9 +887,40 @@ export const useGame = create<GameState>()(
             return { ...o, lateNotified: true }
           })
 
-          // Koszty stałe floty o północy.
-          const fixed = fixedCharges(get().fixedPaidUntil, now, fleetDailyCost(nextVehicles, trailers))
-          for (const c of fixed.charges) entries.push({ at: c.at, amount: -c.amount, kind: 'fixed', text: 'Koszty stałe floty (leasing, ubezpieczenie)' })
+          // Dostawy: kupione pojazdy i naczepy, które dojechały do bazy.
+          let deliveries = get().deliveries
+          const arrived = deliveries.filter((d) => d.readyAt <= now)
+          if (arrived.length) {
+            changed = true
+            deliveries = deliveries.filter((d) => d.readyAt > now)
+            for (const d of arrived) {
+              const text = `Dostarczono do bazy: ${unitLabel(d)}`
+              added.push({ at: d.readyAt, important: true, text })
+              notices.push(notify(text, 'ok', d.kind === 'vehicle' ? { kind: 'vehicle', id: d.unit.id } : { kind: 'trailer', id: d.unit.id }))
+            }
+          }
+          let fleetVehicles = [...nextVehicles, ...arrived.flatMap((d) => (d.kind === 'vehicle' ? [d.unit] : []))]
+          trailers = [...trailers, ...arrived.flatMap((d) => (d.kind === 'trailer' ? [d.unit] : []))]
+
+          // Koszty floty o północy: ubezpieczenie i raty leasingu (także za pojazdy w dostawie).
+          const units: Unit[] = [...fleetUnits(fleetVehicles, trailers), ...deliveries]
+          const fixed = fleetCharges(units, get().fixedPaidUntil, now)
+          for (const c of fixed.charges) {
+            if (c.insurance) entries.push({ at: c.at, amount: -c.insurance, kind: 'fixed', text: 'Ubezpieczenie floty (OC, AC)' })
+            if (c.lease) entries.push({ at: c.at, amount: -c.lease, kind: 'lease', text: 'Raty leasingowe floty' })
+          }
+
+          // Koniec leasingu: wykup (po naliczeniu rat do końca umowy), pojazd staje się własny.
+          const endLease = <T extends Vehicle | Trailer>(u: T): T => {
+            const l = u.finance.lease
+            if (!l || l.endsAt > fixed.paidUntil) return u
+            changed = true
+            entries.push({ at: l.endsAt, amount: -l.buyout, kind: 'fleet', text: `Wykup z leasingu: ${u.name} (${u.plate})` })
+            added.push({ at: l.endsAt, important: true, text: `${u.name}: koniec leasingu, wykupiony za ${l.buyout} zł` })
+            return { ...u, finance: { ...u.finance, lease: null } }
+          }
+          fleetVehicles = fleetVehicles.map(endLease)
+          trailers = trailers.map(endLease)
 
           // Kierowcy o północy: pensje (od zatrudnienia proporcjonalnie) i diety za noc poza bazą.
           // Gdzie był pojazd o północy, wynika z jego kolejki sprzed rozliczenia (`vehicles`).
@@ -787,7 +950,7 @@ export const useGame = create<GameState>()(
               })
             }
           }
-          if (entries.length) changed = true
+          if (entries.length || fixed.paidUntil !== get().fixedPaidUntil) changed = true
 
           if (!changed) return
           const closed = nextOrders.filter((o) => o.status === 'done' || o.status === 'cancelled')
@@ -802,8 +965,9 @@ export const useGame = create<GameState>()(
           }
           const money = booked(entries)
           set({
-            vehicles: nextVehicles,
+            vehicles: fleetVehicles,
             trailers,
+            deliveries,
             drivers,
             orders: nextOrders,
             events: pushEvents(get().events, ...added),
@@ -824,8 +988,8 @@ export const useGame = create<GameState>()(
       }
     },
     {
-      // v6: kierowcy i czas pracy — starsze zapisy są pomijane.
-      name: 'transport-save-v6',
+      // v7: marki, rejestracje, leasing i sklep — starsze zapisy są pomijane.
+      name: 'transport-save-v7',
       partialize: (s) => ({
         clock: s.clock,
         base: s.base,
@@ -839,6 +1003,8 @@ export const useGame = create<GameState>()(
         balance: s.balance,
         ledger: s.ledger,
         fixedPaidUntil: s.fixedPaidUntil,
+        platePrefix: s.platePrefix,
+        deliveries: s.deliveries,
         departOnTime: s.departOnTime,
         basket: s.basket,
         basketVehicleId: s.basketVehicleId,

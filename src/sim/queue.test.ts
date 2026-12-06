@@ -45,7 +45,7 @@ function queue(list: (typeof o1)[]): Job[] {
   return jobs
 }
 
-const van = (jobs: Job[]): Vehicle => ({ id: 'v', name: 'V', model: 'van', trailerId: null, pos: P.start, atBase: false, locName: '', jobs, loggedPhase: 0 })
+const van = (jobs: Job[]): Vehicle => ({ id: 'v', name: 'V', catalogId: 'ford-transit', plate: 'EL 1', finance: { price: 0, since: 0, lease: null }, model: 'van', trailerId: null, pos: P.start, atBase: false, locName: '', jobs, loggedPhase: 0 })
 
 describe('firstMovable', () => {
   it('trwające zadanie stoi, niezaczęte można przestawiać', () => {

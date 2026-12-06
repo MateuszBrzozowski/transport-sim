@@ -6,7 +6,6 @@ import {
   cancelPenalty,
   drivenMeters,
   fixedCharges,
-  fleetDailyCost,
   fuelFor,
   jobFuel,
   latePenalty,
@@ -57,10 +56,10 @@ describe('stawki', () => {
 
 describe('paliwo', () => {
   it('ciągnik z naczepą pali więcej niż solo', () => {
-    const tractor = byName('CIĄ-01')
+    const tractor = byName('301')
     expect(fuelFor(tractor, true, 100_000)).toEqual({ km: 100, litres: 30, cost: 186 })
     expect(fuelFor(tractor, false, 100_000).litres).toBe(25)
-    expect(fuelFor(byName('BUS-01'), false, 100_000).litres).toBe(10)
+    expect(fuelFor(byName('101'), false, 100_000).litres).toBe(10)
   })
   it('przejechany dystans: przerwana jazda liczy się proporcjonalnie', () => {
     const route = { coords: [], cumTime: [], distanceM: 100_000, durationS: 3600 }
@@ -73,16 +72,11 @@ describe('paliwo', () => {
     expect(drivenMeters(phases, 2.5 * H)).toBe(150_000)
     expect(drivenMeters(phases, 0)).toBe(0)
     const job: Job = { kind: 'order', orderId: 'x', endPlaceName: '', phases }
-    expect(jobFuel(byName('CIĄ-01'), job).litres).toBe(60)
+    expect(jobFuel(byName('301'), job).litres).toBe(60)
   })
 })
 
 describe('koszty stałe', () => {
-  it('flota startowa: suma dobowa pojazdów i naczep', () => {
-    const { vehicles, trailers } = fleet()
-    // 2 busy, 4 solówki, 2 ciągniki, 6 naczep
-    expect(fleetDailyCost(vehicles, trailers)).toBe(2 * 80 + 4 * 200 + 2 * 300 + 6 * 60)
-  })
   it('nalicza o północy; pierwsza doba proporcjonalnie', () => {
     const start = new Date(2026, 11, 6, 18, 0).getTime()
     const none = fixedCharges(start, start + H, 2400)

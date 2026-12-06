@@ -247,3 +247,13 @@ button.link.town:hover { color: var(--accent-text); }
 /* Wybór wyjazdu przy przydziale zlecenia */
 .depart { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin: 4px 0 8px; }
 .depart label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+
+/* Sklep i własność pojazdów */
+.plate { display: inline-block; font-family: ui-monospace, Consolas, monospace; font-size: 12px; font-weight: 600; padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--surface-2); color: var(--text); vertical-align: middle; }
+.choice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 4px 0; }
+.choice select, .choice input { font: inherit; padding: 3px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--input); color: var(--text); }
+.choice input.narrow { width: 56px; text-transform: uppercase; }
+.choice input[type=radio] { padding: 0; }
+.inline-edit { display: inline-flex; gap: 4px; align-items: center; }
+.inline-edit input { font: inherit; width: 110px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--input); color: var(--text); }
+.small { font-size: 12px; }

@@ -1,13 +1,15 @@
 import { driveElapsedS, unloadPhase } from './job'
-import type { Job, Offer, Phase, Trailer, Vehicle } from './types'
-import { type Body, type VehicleClass, vehicleModel } from './vehicles'
+import type { Job, Offer, Phase, Vehicle } from './types'
+import { catalogVehicle } from '../data/catalog'
+import { type Body, vehicleModel } from './vehicles'
 
 /**
  * Pieniądze: stawki ofert, paliwo, koszty stałe i kary. Kwoty w złotych.
  * Wartości orientacyjne (docs/zlecenia.md, „Pieniądze”), do strojenia.
  */
 
-export const START_BALANCE = 10_000
+/** Na razie duże, do testów (zakupy we flocie); docelowe saldo startowe i bank: później. */
+export const START_BALANCE = 10_000_000
 
 // ── Stawki ─────────────────────────────────────────────────────────────
 
@@ -59,10 +61,11 @@ export const FUEL_PRICE = 6.2
 /** Ciągnik z naczepą pali więcej niż solo (model podaje spalanie solo). */
 export const TRACTOR_WITH_TRAILER_L100 = 30
 
-/** Spalanie l/100 km pojazdu w danym zestawie. */
+/** Spalanie l/100 km pojazdu w danym zestawie (typ × mnożnik marki ze sklepu). */
 export function fuelL100(v: Vehicle, withTrailer: boolean): number {
   const m = vehicleModel(v)
-  return m.cls === 'tractor' && withTrailer ? TRACTOR_WITH_TRAILER_L100 : m.fuelL100
+  const base = m.cls === 'tractor' && withTrailer ? TRACTOR_WITH_TRAILER_L100 : m.fuelL100
+  return Math.round(base * catalogVehicle(v.catalogId).fuel * 10) / 10
 }
 
 export interface Fuel {
@@ -93,13 +96,7 @@ export function drivenMeters(phases: Phase[], until = Infinity): number {
 export const jobFuel = (v: Vehicle, job: Job, until = Infinity) => fuelFor(v, !!v.trailerId, drivenMeters(job.phases, until))
 
 // ── Koszty stałe ───────────────────────────────────────────────────────
-
-/** Leasing i ubezpieczenie, zł za dobę. */
-export const DAILY_FIXED: Record<VehicleClass, number> = { van: 80, rigid: 200, tractor: 300 }
-export const TRAILER_DAILY_FIXED = 60
-
-export const fleetDailyCost = (vehicles: Vehicle[], trailers: Trailer[]) =>
-  vehicles.reduce((sum, v) => sum + DAILY_FIXED[vehicleModel(v).cls], 0) + trailers.length * TRAILER_DAILY_FIXED
+// Ubezpieczenie i leasing floty: sim/ownership.ts (`fleetCharges`). Tu wspólne naliczanie o północy (pensje kierowców).
 
 const DAY = 24 * 3_600_000
 
@@ -144,12 +141,14 @@ export function jobLatePenalty(order: Pick<Offer, 'price' | 'deliverBy'>, job: J
 
 // ── Księga ─────────────────────────────────────────────────────────────
 
-export type LedgerKind = 'income' | 'fuel' | 'fixed' | 'staff' | 'penalty'
+export type LedgerKind = 'income' | 'fuel' | 'fixed' | 'lease' | 'fleet' | 'staff' | 'penalty'
 
 export const LEDGER_NAMES: Record<LedgerKind, string> = {
   income: 'Przychody',
   fuel: 'Paliwo',
-  fixed: 'Koszty stałe',
+  fixed: 'Ubezpieczenie',
+  lease: 'Leasing',
+  fleet: 'Zakup i sprzedaż',
   staff: 'Kierowcy',
   penalty: 'Kary',
 }
@@ -164,7 +163,7 @@ export interface LedgerEntry {
 
 /** Sumy operacji wg rodzaju od chwili `since`. */
 export function ledgerSums(ledger: LedgerEntry[], since: number): Record<LedgerKind, number> & { total: number } {
-  const sums = { income: 0, fuel: 0, fixed: 0, staff: 0, penalty: 0, total: 0 }
+  const sums = { income: 0, fuel: 0, fixed: 0, lease: 0, fleet: 0, staff: 0, penalty: 0, total: 0 }
   for (const e of ledger) {
     if (e.at < since) continue
     sums[e.kind] += e.amount

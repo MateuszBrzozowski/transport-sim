@@ -25,7 +25,7 @@ const job: Job = {
   ]),
 }
 
-const truck: Vehicle = { id: 'v', name: 'T', model: 'van', trailerId: null, pos: [0, 0], atBase: false, locName: '', jobs: [job], loggedPhase: 0 }
+const truck: Vehicle = { id: 'v', name: 'T', catalogId: 'ford-transit', plate: 'EL 1', finance: { price: 0, since: 0, lease: null }, model: 'van', trailerId: null, pos: [0, 0], atBase: false, locName: '', jobs: [job], loggedPhase: 0 }
 const s = (sec: number) => T0 + sec * 1000
 
 describe('buildPhases', () => {

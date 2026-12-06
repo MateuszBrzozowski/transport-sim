@@ -62,9 +62,38 @@ export interface Job {
   departOnTime?: boolean
 }
 
-export interface Vehicle {
+/** Leasing: wpłata własna, rata miesięczna, wykup na koniec umowy. Kwoty w zł. */
+export interface Lease {
+  down: number
+  months: number
+  /** Oprocentowanie roczne. */
+  rate: number
+  monthly: number
+  buyout: number
+  endsAt: number
+}
+
+/** Jak firma ma pojazd: cena zakupu i od kiedy (od tej chwili naliczamy ubezpieczenie i raty); `lease` = null to własny. */
+export interface Finance {
+  price: number
+  since: number
+  lease: Lease | null
+}
+
+/** Wspólne dla pojazdu i naczepy: model ze sklepu, numer boczny (`name`), rejestracja i własność. */
+interface Owned {
   id: string
+  /** Numer boczny, np. „301” (gracz może zmienić). */
   name: string
+  /** Model ze sklepu (data/catalog.ts). */
+  catalogId: string
+  /** Numer rejestracyjny, np. „EL 4K21X”. */
+  plate: string
+  finance: Finance
+}
+
+export interface Vehicle extends Owned {
+  /** Typ pojazdu (rozgrywka: zabudowa, ładowność, klasa). */
   model: VehicleModelId
   /** Podpięta naczepa (tylko ciągnik). */
   trailerId: string | null
@@ -101,9 +130,7 @@ export interface Driver {
 }
 
 /** Naczepa. Podpięta jedzie z ciągnikiem; odpięta stoi w `pos`. */
-export interface Trailer {
-  id: string
-  name: string
+export interface Trailer extends Owned {
   model: TrailerModelId
   /** Ciągnik, do którego jest podpięta. */
   vehicleId: string | null

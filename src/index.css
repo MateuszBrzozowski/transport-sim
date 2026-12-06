@@ -279,3 +279,6 @@ button.link.town:hover { color: var(--accent-text); }
 .pick-card input { margin-top: 4px; }
 .modal-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; margin-top: 14px; }
 .modal-actions .error { margin-right: auto; }
+
+/* Koszyk: mały zapas względem okna albo terminu (szacunek może się mylić). */
+.sub.tight { color: var(--b-amber); }

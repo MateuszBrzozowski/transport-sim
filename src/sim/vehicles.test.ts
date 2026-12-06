@@ -12,6 +12,7 @@ import {
   capacityOf,
   coupleTrailer,
   dispatchOptions,
+  estDriveMs,
   isTrailerFree,
   scaleRoute,
   swapOptions,
@@ -179,5 +180,22 @@ describe('scaleRoute', () => {
     expect(r.durationS).toBe(125)
     expect(r.cumTime).toEqual([0, 125])
     expect(r.distanceM).toBe(5000)
+  })
+})
+
+describe('szacunek czasu jazdy bez serwera tras', () => {
+  // Czasy z OSRM (profil osobowy) zmierzone 07.12.2026; szacunek ma być raczej dłuższy niż krótszy.
+  const bus = () => fleet().vehicles.find((v) => v.name === '101')!
+  const RUMIA: LngLat = [18.40, 54.57]
+  const GDYNIA: LngLat = [18.53, 54.52]
+  it('krótka trasa przez miasto nie wychodzi za krótko (Rumia–Gdynia: OSRM 20 min)', () => {
+    expect(estDriveMs(bus(), RUMIA, GDYNIA) / 60_000).toBeGreaterThanOrEqual(18)
+  })
+  it('stoi na miejscu: zero', () => {
+    expect(estDriveMs(bus(), RUMIA, RUMIA)).toBe(0)
+  })
+  it('ciągnik jedzie wolniej niż bus', () => {
+    const tractor = fleet().vehicles.find((v) => v.name === '301')!
+    expect(estDriveMs(tractor, RUMIA, GDYNIA)).toBeGreaterThan(estDriveMs(bus(), RUMIA, GDYNIA))
   })
 })

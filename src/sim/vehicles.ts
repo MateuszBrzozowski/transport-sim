@@ -191,8 +191,15 @@ export interface DispatchOption {
   estArrival: number
 }
 
-/** Szacunkowa średnia prędkość osobówki po drogach, km/h, do sortowania propozycji. */
-const EST_KMH = 90
+/**
+ * Szacunek czasu jazdy osobówki (profil OSRM) bez pytania serwera: stały narzut na dojazd przez miasta
+ * plus średnia prędkość po drodze. Dopasowane 07.12.2026 do 18 tras OSRM między miejscowościami z gry
+ * (11–145 km w linii prostej): 12 min + 1 min na km linii prostej, czyli 72 km/h po drodze (×1,2).
+ * Wychodzi średnio ok. 6% dłużej niż OSRM (lepiej, żeby koszyk ostrzegał na wyrost); wcześniejsze 90 km/h
+ * bez narzutu zaniżało czas średnio o 30%, na krótkich trasach o połowę.
+ */
+const EST_KMH = 72
+const EST_FIXED_MS = 12 * 60_000
 /** Drogi są dłuższe niż linia prosta. */
 const ROAD_FACTOR = 1.2
 
@@ -203,7 +210,8 @@ export const estRoadM = (a: LngLat, b: LngLat) => haversineM(a, b) * ROAD_FACTOR
 export const estDriveMs = (v: Vehicle, a: LngLat, b: LngLat) => estDriveMsFor(v, estRoadM(a, b))
 
 /** Szacowany czas jazdy pojazdu po drodze długości `meters` (ms). */
-export const estDriveMsFor = (v: Vehicle, meters: number) => (meters / 1000 / EST_KMH) * SPEED_FACTOR[vehicleModel(v).cls] * 3_600_000
+export const estDriveMsFor = (v: Vehicle, meters: number) =>
+  meters < 500 ? 0 : (EST_FIXED_MS + (meters / 1000 / EST_KMH) * 3_600_000) * SPEED_FACTOR[vehicleModel(v).cls]
 
 /** Szacowany czas od startu do końca jazdy `driveMs` z przerwami i odpoczynkami kierowcy. */
 export function estWithRests(v: Vehicle, driver: Driver | null, at: number, driveMs: number): number {

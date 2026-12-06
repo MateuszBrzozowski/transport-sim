@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { type Lateness, STAGE_NAMES, type Stage } from '../sim/contract'
 import { activeOffers } from '../sim/market'
 import type { Offer, Order, Trailer, Vehicle } from '../sim/types'
-import { BODY_NAMES, type Capacity, VEHICLE_MODELS, capacityOf, cannotCarry, trailerModel, vehicleModel } from '../sim/vehicles'
+import { BODY_NAMES, type Capacity, VEHICLE_MODELS, capacityOf, cannotCarry, reservedTrailers, trailerModel, vehicleModel } from '../sim/vehicles'
 import { useGame, useGameNow } from '../store/game'
 import { fmtTons } from './format'
 
@@ -21,6 +21,22 @@ export function capText(v: Vehicle, t: Trailer | null): string {
 export function unitText(v: Vehicle, trailers: Trailer[]): string {
   const t = trailers.find((x) => x.id === v.trailerId)
   return t ? `${vehicleModel(v).name} + ${t.name} (${trailerModel(t).name})` : vehicleModel(v).name
+}
+
+/** Np. „plandeka, 24 t, 33 pal.”. */
+export function trailerCapText(t: Trailer): string {
+  const cap = trailerModel(t).capacity
+  return `${BODY_NAMES[cap.body]}, ${fmtTons(cap.capacityKg)}${cap.pallets ? `, ${cap.pallets} pal.` : ''}`
+}
+
+/** Gdzie jest naczepa i co się z nią dzieje. */
+export function trailerStatus(t: Trailer, vehicles: Vehicle[]): { text: string; tone: 'base' | 'free' | 'drive' } {
+  const owner = vehicles.find((v) => v.id === t.vehicleId)
+  if (owner) return { text: `podpięta do ${owner.name}${owner.jobs.length ? ' (w trasie)' : ''}`, tone: owner.jobs.length ? 'drive' : 'base' }
+  const fetcher = vehicles.find((v) => v.id === reservedTrailers(vehicles).get(t.id))
+  const where = t.atBase ? 'w bazie' : `okolice: ${t.locName}`
+  if (fetcher) return { text: `${where}, jedzie po nią ${fetcher.name}`, tone: 'drive' }
+  return { text: `wolna, ${where}`, tone: 'free' }
 }
 
 /** Ładowności całej floty (z każdą naczepą), do filtra „pasuje do mojej floty”. */

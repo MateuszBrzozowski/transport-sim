@@ -56,3 +56,14 @@ Wartości są orientacyjne (realia rynku PL), do strojenia w trakcie gry.
 - **Prędkość:** czas z OSRM (profil osobowy) mnożony przez mnożnik klasy pojazdu. Na początek tak, później do przeliczenia.
 - **Na start firma ma wszystkie typy, każdy po jednym, a ciągniki dwa** (BUS-01, BUS-02, SOL-01, SOL-02, WYW-01, HDS-01, CIĄ-01 z firanką, CIĄ-02 z chłodnią, 6 naczep NAC-01…06), żeby testować różne scenariusze. Docelowa koncepcja (nie teraz): start od busów, droższe pojazdy kupowane z zarobków.
 - Kierowcy („ludzie”) później.
+
+## Ustalenia: przepinanie i przydział (2026-12-06, część 2)
+
+- **Gra niczego sama nie przepina.** Przydział zlecenia bierze pojazd w obecnym zestawie (ciągnik z naczepą, którą ma po swojej kolejce zadań).
+- **Przepinanie ręczne:** w szczegółach ciągnika („Zmień naczepę”) albo naczepy („Podepnij do ciągnika”). Zmienić naczepę może tylko ciągnik **bez zadań w kolejce**.
+  - Ciągnik stoi przy naczepie: przepięcie od ręki (bez czasu, później można dodać etap ok. 15–20 min).
+  - Ciągnik jest gdzie indziej: zadanie „Jazda po naczepę” (dojazd), na końcu podpięcie. Dotychczasową naczepę zostawia w miejscu nowej. Do tego czasu naczepa jest zarezerwowana; po zadaniu można dokolejkować zlecenie (liczone już z nową naczepą).
+  - Samo odpięcie (ciągnik solo): na razie tylko w bazie.
+- **Lista przydziału:** „Pasują” (kolejność: szacowany przyjazd na załadunek, z linii prostej), „Pasowałyby po przepięciu naczepy” (ciągniki bez zadań + wolne pasujące naczepy, z przyciskiem przepięcia), „Nie pasują” (zwinięte, z powodem).
+- **Flota:** podzakładki Pojazdy i Naczepy; naczepę da się zaznaczyć jak pojazd.
+- Później: zostawianie naczepy u klienta (odpinanie poza bazą).

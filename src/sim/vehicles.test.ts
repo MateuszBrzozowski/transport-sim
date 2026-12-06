@@ -3,7 +3,8 @@ import { startingFleet } from '../data/fleet'
 import { DEFAULT_BASE } from '../data/places'
 import { CARGO_TYPES } from './cargo'
 import { slotOffers } from './market'
-import type { Offer } from './types'
+import { queueEnd } from './job'
+import type { Job, LngLat, Offer, Vehicle } from './types'
 import {
   TRAILER_MODELS,
   VEHICLE_MODELS,
@@ -11,7 +12,10 @@ import {
   capacityOf,
   coupleTrailer,
   dispatchOptions,
+  isTrailerFree,
   scaleRoute,
+  swapOptions,
+  swapTrailer,
 } from './vehicles'
 
 const order = (o: Partial<Offer>): Pick<Offer, 'bodies' | 'weightKg' | 'pallets' | 'from'> => ({
@@ -59,34 +63,85 @@ describe('oferty z giełdy a flota', () => {
   })
 })
 
+const SILO = { bodies: ['silo' as const], weightKg: 20000, pallets: 0 }
+const GDANSK: LngLat = [18.65, 54.35]
+
+/** Zadanie `trailer`: dojazd (tu: postój w miejscu) po naczepę i podpięcie jej. */
+const fetchJob = (trailerId: string, pos: LngLat, endAt = 5000): Job => ({
+  kind: 'trailer',
+  orderId: null,
+  trailerId,
+  endAtBase: true,
+  endPlaceName: 'Łódź',
+  phases: [{ kind: 'wait', label: '', pos, startAt: 0, endAt }],
+})
+const withJobs = (vehicles: Vehicle[], name: string, jobs: Job[]) => vehicles.map((v) => (v.name === name ? { ...v, jobs } : v))
+
 describe('dispatchOptions', () => {
-  it('ciągnik w bazie proponuje pasującą wolną naczepę z bazy', () => {
+  it('bierze pojazdy w obecnym zestawie: nic samo nie przepina', () => {
     const { vehicles, trailers } = fleet()
-    const opts = dispatchOptions(order({ bodies: ['silo'], weightKg: 20000, pallets: 0 }), vehicles, trailers, 0)
-    const ok = opts.filter((o) => !o.problem)
-    expect(ok.map((o) => o.trailerId)).toEqual(['t5', 't5'])
-    expect(opts.find((o) => o.vehicleId === 'v1')!.problem).toContain('silos')
-  })
-  it('ciągnik poza bazą jedzie tylko z własną naczepą', () => {
-    const { vehicles, trailers } = fleet()
-    const away = vehicles.map((v) => (v.name === 'CIĄ-01' ? { ...v, atBase: false } : v))
-    const opts = dispatchOptions(order({ bodies: ['silo'], weightKg: 20000, pallets: 0 }), away, trailers, 0)
-    expect(opts.find((o) => o.vehicleId === byName('CIĄ-01').id)!.problem).toContain('silos')
+    const opts = dispatchOptions(order(SILO), vehicles, trailers, 0)
+    expect(opts.length).toBe(vehicles.length)
+    expect(opts.every((o) => o.problem)).toBe(true)
+    expect(opts.find((o) => o.vehicleId === byName('CIĄ-01').id)).toMatchObject({ trailerId: 't1' })
   })
   it('zajęty pojazd też jest propozycją: wolny od końca kolejki', () => {
     const { vehicles, trailers } = fleet()
     const job = { kind: 'return' as const, orderId: null, endPlaceName: 'Łódź', phases: [{ kind: 'wait' as const, label: '', pos: DEFAULT_BASE.pos, startAt: 0, endAt: 5000 }] }
     const busy = vehicles.map((v) => ({ ...v, jobs: [job] }))
     const opts = dispatchOptions(order({}), busy, trailers, 1000)
-    expect(opts.length).toBe(vehicles.length)
     expect(opts.every((o) => o.from.at === 5000)).toBe(true)
-    // Zajęty ciągnik nie zmienia naczepy.
-    expect(opts.filter((o) => o.vehicleId === byName('CIĄ-01').id).map((o) => o.trailerId)).toEqual(['t1'])
+  })
+  it('ciągnik jadący po naczepę pasuje z nią (zlecenie trafi do kolejki po podpięciu)', () => {
+    const { vehicles, trailers } = fleet()
+    const fetching = withJobs(vehicles, 'CIĄ-01', [fetchJob('t5', DEFAULT_BASE.pos)])
+    const opt = dispatchOptions(order(SILO), fetching, trailers, 0).find((o) => o.vehicleId === byName('CIĄ-01').id)!
+    expect(opt).toMatchObject({ trailerId: 't5', problem: null })
+    expect(opt.from.at).toBe(5000)
+  })
+})
+
+describe('swapOptions', () => {
+  it('proponuje ciągniki bez zadań z wolną pasującą naczepą', () => {
+    const { vehicles, trailers } = fleet()
+    const swaps = swapOptions(order(SILO), vehicles, trailers)
+    expect(swaps.map((s) => [s.vehicleId, s.trailerId, s.here])).toEqual([
+      [byName('CIĄ-01').id, 't5', true],
+      [byName('CIĄ-02').id, 't5', true],
+    ])
+  })
+  it('pomija ciągnik z zadaniami i naczepę, po którą ktoś już jedzie', () => {
+    const { vehicles, trailers } = fleet()
+    const busy = withJobs(vehicles, 'CIĄ-01', [fetchJob('t5', DEFAULT_BASE.pos)])
+    expect(swapOptions(order(SILO), busy, trailers)).toEqual([])
+  })
+  it('ciągnik daleko od naczepy: najpierw dojazd', () => {
+    const { vehicles, trailers } = fleet()
+    const away = vehicles.map((v) => (v.name === 'CIĄ-02' ? { ...v, pos: GDANSK, atBase: false } : v))
+    const swaps = swapOptions(order(SILO), away, trailers)
+    expect(swaps[0]).toMatchObject({ vehicleId: byName('CIĄ-01').id, here: true, estMs: 0 })
+    expect(swaps[1]).toMatchObject({ vehicleId: byName('CIĄ-02').id, here: false })
+    expect(swaps[1].estMs).toBeGreaterThan(3 * 3_600_000)
+  })
+  it('nie proponuje przepięcia, gdy obecny zestaw już pasuje', () => {
+    const { vehicles, trailers } = fleet()
+    expect(swapOptions(order({ weightKg: 20000 }), vehicles, trailers).map((s) => s.vehicleId)).not.toContain(byName('CIĄ-01').id)
+  })
+})
+
+describe('queueEnd a naczepa', () => {
+  it('po zadaniu `trailer` ciągnik ma nową naczepę, a ona jest zarezerwowana', () => {
+    const { vehicles, trailers } = fleet()
+    const fetching = withJobs(vehicles, 'CIĄ-01', [fetchJob('t5', DEFAULT_BASE.pos)])
+    const v = fetching.find((x) => x.name === 'CIĄ-01')!
+    expect(queueEnd(v, 0)).toMatchObject({ trailerId: 't5', atBase: true })
+    expect(isTrailerFree(trailers.find((t) => t.id === 't5')!, fetching)).toBe(false)
+    expect(isTrailerFree(trailers.find((t) => t.id === 't4')!, fetching)).toBe(true)
   })
 })
 
 describe('coupleTrailer', () => {
-  it('zamienia naczepę: stara zostaje wolna w bazie, nowa jest podpięta', () => {
+  it('zamienia naczepę: stara zostaje wolna w tym miejscu, nowa jest podpięta', () => {
     const { vehicles, trailers } = fleet()
     const tractor = byName('CIĄ-01')
     const next = coupleTrailer(vehicles, trailers, tractor.id, 't4')
@@ -94,12 +149,27 @@ describe('coupleTrailer', () => {
     expect(next.trailers.find((t) => t.id === 't4')!.vehicleId).toBe(tractor.id)
     expect(next.trailers.find((t) => t.id === 't1')).toMatchObject({ vehicleId: null, atBase: true })
   })
-  it('nie pozwala zabrać naczepy innemu ciągnikowi ani zmieniać poza bazą', () => {
+  it('nie pozwala zabrać cudzej naczepy, przepinać z zadaniami ani gdy naczepa stoi gdzie indziej', () => {
     const { vehicles, trailers } = fleet()
-    expect(() => coupleTrailer(vehicles, trailers, byName('CIĄ-01').id, 't2')).toThrow()
-    const away = vehicles.map((v) => ({ ...v, atBase: false }))
-    expect(() => coupleTrailer(away, trailers, byName('CIĄ-01').id, 't4')).toThrow()
+    const id = byName('CIĄ-01').id
+    expect(() => coupleTrailer(vehicles, trailers, id, 't2')).toThrow()
     expect(() => coupleTrailer(vehicles, trailers, byName('BUS-01').id, 't4')).toThrow()
+    expect(() => coupleTrailer(withJobs(vehicles, 'CIĄ-01', [fetchJob('t5', DEFAULT_BASE.pos)]), trailers, id, 't4')).toThrow()
+    const far = vehicles.map((v) => (v.id === id ? { ...v, pos: GDANSK, atBase: false } : v))
+    expect(() => coupleTrailer(far, trailers, id, 't4')).toThrow()
+    // Odpinanie bez podpinania: na razie tylko w bazie.
+    expect(() => coupleTrailer(far, trailers, id, null)).toThrow()
+  })
+})
+
+describe('swapTrailer', () => {
+  it('stara naczepa zostaje w miejscu podpięcia nowej', () => {
+    const { vehicles, trailers } = fleet()
+    const id = byName('CIĄ-01').id
+    const spot = { pos: GDANSK, atBase: false, locName: 'Gdańsk' }
+    const next = swapTrailer(vehicles, trailers, id, 't4', spot)
+    expect(next.trailers.find((t) => t.id === 't1')).toMatchObject({ vehicleId: null, ...spot })
+    expect(next.trailers.find((t) => t.id === 't4')).toMatchObject({ vehicleId: id, ...spot })
   })
 })
 

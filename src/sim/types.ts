@@ -23,13 +23,20 @@ export type Phase =
   | { kind: 'drive'; label: string; route: Route; startAt: number; endAt: number }
   | { kind: 'load' | 'unload' | 'wait'; label: string; pos: LngLat; startAt: number; endAt: number }
 
-/** Zadanie pojazdu: ciąg etapów policzony z góry w chwili przydziału. */
+/**
+ * Zadanie pojazdu: ciąg etapów policzony z góry w chwili przydziału.
+ * `order` = zlecenie, `return` = powrót do bazy, `trailer` = dojazd po naczepę i podpięcie jej na miejscu.
+ */
 export interface Job {
-  kind: 'order' | 'return'
+  kind: 'order' | 'return' | 'trailer'
   orderId: string | null
   phases: Phase[]
   /** Pod koniec zadania pojazd stoi tutaj (do opisu „okolice: …”). */
   endPlaceName: string
+  /** Zadanie `trailer`: naczepa, którą ciągnik podepnie na końcu (do tej chwili jest dla niego zarezerwowana). */
+  trailerId?: string
+  /** Czy zadanie kończy się w bazie (`return` zawsze; `trailer`, gdy naczepa stoi w bazie). */
+  endAtBase?: boolean
 }
 
 export interface Vehicle {

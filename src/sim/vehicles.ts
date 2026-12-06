@@ -1,6 +1,6 @@
 import { haversineM } from './geo'
 import { type QueueEnd, queueEnd } from './job'
-import type { Order, Route, Trailer, Vehicle } from './types'
+import type { LngLat, Order, Route, Trailer, Vehicle } from './types'
 
 /** Rodzaj zabudowy: decyduje, jaki towar da się przewieźć. Opis w docs/pojazdy.md. */
 export type Body = 'box' | 'tarp' | 'reefer' | 'tipper' | 'hds' | 'tank' | 'silo' | 'lowbed'
@@ -109,9 +109,53 @@ export function scaleRoute(route: Route, factor: number): Route {
 
 export const routeFor = (v: Vehicle, route: Route) => scaleRoute(route, SPEED_FACTOR[vehicleModel(v).cls])
 
+/** Naczepy zarezerwowane przez zadania `trailer` (ciągnik jedzie po nie): id naczepy → id ciągnika. */
+export function reservedTrailers(vehicles: Vehicle[]): Map<string, string> {
+  const map = new Map<string, string>()
+  for (const v of vehicles) for (const j of v.jobs) if (j.kind === 'trailer' && j.trailerId) map.set(j.trailerId, v.id)
+  return map
+}
+
+/** Naczepa nie jest podpięta i nikt po nią nie jedzie. */
+export const isTrailerFree = (t: Trailer, vehicles: Vehicle[]) => !t.vehicleId && !reservedTrailers(vehicles).has(t.id)
+
+/** Ciągnik bez zadań w kolejce: tylko taki może zmieniać naczepę. */
+export const isIdleTractor = (v: Vehicle) => vehicleModel(v).cls === 'tractor' && v.jobs.length === 0
+
+/** Ciągnik i naczepa stoją w tym samym miejscu (do 300 m). */
+export const samePlace = (a: LngLat, b: LngLat) => haversineM(a, b) < 300
+
+export interface Spot {
+  pos: LngLat
+  atBase: boolean
+  locName: string
+}
+
 /**
- * Podpina naczepę `trailerId` do ciągnika (null = tylko odpina obecną).
- * Odpięta naczepa zostaje tam, gdzie stoi ciągnik. Na razie tylko w bazie.
+ * Ciągnik `vehicleId` podpina naczepę `trailerId` w miejscu `at`; jego dotychczasowa naczepa zostaje tam odpięta.
+ * Sprawdzenia (czy wolno) robi wywołujący.
+ */
+export function swapTrailer(
+  vehicles: Vehicle[],
+  trailers: Trailer[],
+  vehicleId: string,
+  trailerId: string | null,
+  at: Spot,
+): { vehicles: Vehicle[]; trailers: Trailer[] } {
+  const v = vehicles.find((x) => x.id === vehicleId)!
+  return {
+    vehicles: vehicles.map((x) => (x.id === vehicleId ? { ...x, trailerId } : x)),
+    trailers: trailers.map((t) => {
+      if (t.id === v.trailerId && t.id !== trailerId) return { ...t, vehicleId: null, ...at }
+      if (t.id === trailerId) return { ...t, vehicleId, ...at }
+      return t
+    }),
+  }
+}
+
+/**
+ * Przepięcie od ręki: ciągnik bez zadań stoi przy naczepie `trailerId` (null = tylko odpina obecną).
+ * Odpinanie bez podpinania innej na razie tylko w bazie (zostawianie naczep w świecie: później).
  */
 export function coupleTrailer(
   vehicles: Vehicle[],
@@ -120,23 +164,23 @@ export function coupleTrailer(
   trailerId: string | null,
 ): { vehicles: Vehicle[]; trailers: Trailer[] } {
   const v = vehicles.find((x) => x.id === vehicleId)
-  if (!v || v.jobs.length > 0 || !v.atBase || vehicleModel(v).cls !== 'tractor') throw new Error('Naczepę można zmienić tylko ciągnikiem stojącym w bazie')
+  if (!v || !isIdleTractor(v)) throw new Error('Naczepę zmienia tylko ciągnik bez zadań w kolejce')
   if (trailerId === v.trailerId) return { vehicles, trailers }
-  const next = trailerId ? trailers.find((t) => t.id === trailerId) : null
-  if (trailerId && (!next || next.vehicleId || !next.atBase)) throw new Error('Ta naczepa nie jest wolna w bazie')
-  return {
-    vehicles: vehicles.map((x) => (x.id === vehicleId ? { ...x, trailerId } : x)),
-    trailers: trailers.map((t) => {
-      if (t.id === v.trailerId) return { ...t, vehicleId: null, pos: v.pos, atBase: v.atBase, locName: v.locName }
-      if (t.id === trailerId) return { ...t, vehicleId }
-      return t
-    }),
+  const at: Spot = { pos: v.pos, atBase: v.atBase, locName: v.locName }
+  if (!trailerId) {
+    if (!v.atBase) throw new Error('Odpiąć naczepę można na razie tylko w bazie')
+    return swapTrailer(vehicles, trailers, vehicleId, null, at)
   }
+  const next = trailers.find((t) => t.id === trailerId)
+  if (!next || !isTrailerFree(next, vehicles)) throw new Error('Ta naczepa nie jest wolna')
+  if (!samePlace(v.pos, next.pos)) throw new Error('Ciągnik nie stoi przy tej naczepie')
+  return swapTrailer(vehicles, trailers, vehicleId, trailerId, at)
 }
 
-/** Jedna możliwość obsłużenia zlecenia: pojazd, ewentualnie z naczepą do podpięcia. */
+/** Pojazd w takim stanie, w jakim będzie po swojej kolejce zadań: czy weźmie zlecenie i kiedy dojedzie. */
 export interface DispatchOption {
   vehicleId: string
+  /** Naczepa ciągnika po kolejce (bez zmian: gra niczego sama nie przepina). */
   trailerId: string | null
   /** null = pasuje; inaczej powód odmowy. */
   problem: string | null
@@ -147,37 +191,60 @@ export interface DispatchOption {
 }
 
 /** Szacunkowa średnia prędkość osobówki po drogach, km/h, do sortowania propozycji. */
-const EST_KMH = 70
+const EST_KMH = 90
+/** Drogi są dłuższe niż linia prosta. */
+const ROAD_FACTOR = 1.2
 
-/**
- * Pojazdy (i zestawy) dla zlecenia, także zajęte: wtedy zlecenie trafi do ich kolejki.
- * Ciągnik bez zadań w bazie może przy okazji podpiąć dowolną wolną naczepę z bazy;
- * w pozostałych przypadkach jedzie z naczepą, którą ma.
- */
+/** Szacowany czas jazdy pojazdu między punktami (ms), bez pytania serwera o trasę. */
+export const estDriveMs = (v: Vehicle, a: LngLat, b: LngLat) =>
+  ((haversineM(a, b) / 1000) * ROAD_FACTOR / EST_KMH) * SPEED_FACTOR[vehicleModel(v).cls] * 3_600_000
+
+/** Wszystkie pojazdy dla zlecenia, także zajęte (zlecenie trafi wtedy do ich kolejki). */
 export function dispatchOptions(
   order: Pick<Order, 'bodies' | 'weightKg' | 'pallets' | 'from'>,
   vehicles: Vehicle[],
   trailers: Trailer[],
   now: number,
 ): DispatchOption[] {
-  const options: DispatchOption[] = []
-  for (const v of vehicles) {
+  return vehicles.map((v) => {
     const from = queueEnd(v, now)
-    const km = (haversineM(from.pos, order.from.pos) / 1000) * 1.25
-    const estArrival = from.at + (km / EST_KMH) * SPEED_FACTOR[vehicleModel(v).cls] * 3_600_000
-    const add = (trailerId: string | null, problem: string | null) =>
-      options.push({ vehicleId: v.id, trailerId, problem, from, estArrival })
-
-    if (vehicleModel(v).cls !== 'tractor') {
-      add(null, cannotCarry(capacityOf(v, null), order))
-      continue
+    const trailer = trailers.find((t) => t.id === from.trailerId) ?? null
+    return {
+      vehicleId: v.id,
+      trailerId: from.trailerId,
+      problem: cannotCarry(capacityOf(v, trailer), order),
+      from,
+      estArrival: from.at + estDriveMs(v, from.pos, order.from.pos),
     }
+  })
+}
+
+/** Ciągnik, który pasowałby do zlecenia po przepięciu na naczepę `trailerId`. */
+export interface SwapOption {
+  vehicleId: string
+  trailerId: string
+  /** Ciągnik stoi przy naczepie: przepięcie od ręki; inaczej najpierw dojazd po nią. */
+  here: boolean
+  /** Szacowany dojazd do naczepy, ms (0, gdy stoi przy niej). */
+  estMs: number
+}
+
+/** Ciągniki bez zadań, których obecny zestaw nie pasuje, z wolnymi naczepami, które pasują. */
+export function swapOptions(
+  order: Pick<Order, 'bodies' | 'weightKg' | 'pallets'>,
+  vehicles: Vehicle[],
+  trailers: Trailer[],
+): SwapOption[] {
+  const fitting = trailers.filter((t) => isTrailerFree(t, vehicles) && !cannotCarry(trailerModel(t).capacity, order))
+  const options: SwapOption[] = []
+  for (const v of vehicles) {
+    if (!isIdleTractor(v)) continue
     const own = trailers.find((t) => t.id === v.trailerId) ?? null
-    const candidates = own ? [own] : []
-    if (v.jobs.length === 0 && v.atBase) candidates.push(...trailers.filter((t) => t.atBase && !t.vehicleId))
-    const fitting = candidates.filter((t) => !cannotCarry(trailerModel(t).capacity, order))
-    if (fitting.length > 0) for (const t of fitting) add(t.id, null)
-    else add(own?.id ?? null, cannotCarry(capacityOf(v, own), order))
+    if (!cannotCarry(capacityOf(v, own), order)) continue
+    for (const t of fitting) {
+      const here = samePlace(v.pos, t.pos)
+      options.push({ vehicleId: v.id, trailerId: t.id, here, estMs: here ? 0 : estDriveMs(v, v.pos, t.pos) })
+    }
   }
-  return options
+  return options.sort((a, b) => a.estMs - b.estMs)
 }

@@ -5,11 +5,11 @@ import { haversineM } from '../sim/geo'
 import { queueEnd, vehicleView } from '../sim/job'
 import { REACH_NAMES } from '../sim/market'
 import type { Body, Capacity } from '../sim/vehicles'
-import { BODY_NAMES } from '../sim/vehicles'
-import type { LngLat, Offer, Order, Reach, Vehicle } from '../sim/types'
+import { BODY_NAMES, trailerModel, vehicleModel } from '../sim/vehicles'
+import type { LngLat, Offer, Order, Reach, Trailer, Vehicle } from '../sim/types'
 import { useGame, useGameNow } from '../store/game'
 import { DataTable, type Column } from './DataTable'
-import { LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, unitText, useMarket } from './common'
+import { LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, trailerCapText, trailerStatus, useMarket } from './common'
 import { fmtDuration, fmtTons, fmtWhen, fmtWindow } from './format'
 
 type Tab = 'market' | 'orders' | 'fleet'
@@ -301,16 +301,69 @@ function OrdersTab({ now }: { now: number }) {
 }
 
 function FleetTab() {
+  const [sub, setSub] = useState<'vehicles' | 'trailers'>('vehicles')
+  const trailers = useGame((s) => s.trailers)
+  const vehicles = useGame((s) => s.vehicles)
+  return (
+    <>
+      <div className="filters">
+        <div className="tabs">
+          <button className={sub === 'vehicles' ? 'active' : ''} onClick={() => setSub('vehicles')}>
+            Pojazdy <span className="count">{vehicles.length}</span>
+          </button>
+          <button className={sub === 'trailers' ? 'active' : ''} onClick={() => setSub('trailers')}>
+            Naczepy <span className="count">{trailers.length}</span>
+          </button>
+        </div>
+      </div>
+      {sub === 'vehicles' ? <VehiclesTable /> : <TrailersTable />}
+    </>
+  )
+}
+
+function VehiclesTable() {
   const now = useGameNow(1000)
   const vehicles = useGame((s) => s.vehicles)
   const trailers = useGame((s) => s.trailers)
   const selection = useGame((s) => s.selection)
   const select = useGame((s) => s.selectVehicle)
+  const selectTrailer = useGame((s) => s.selectTrailer)
+  const trailerOf = (v: Vehicle) => trailers.find((t) => t.id === v.trailerId) ?? null
 
   const columns: Column<Vehicle>[] = [
     { key: 'name', label: 'Pojazd', render: (v) => <strong>{v.name}</strong>, sort: (v) => v.name },
-    { key: 'model', label: 'Model', render: (v) => unitText(v, trailers), sort: (v) => v.model },
-    { key: 'cap', label: 'Zabudowa i ładowność', render: (v) => capText(v, trailers.find((t) => t.id === v.trailerId) ?? null) },
+    { key: 'model', label: 'Model', render: (v) => vehicleModel(v).name, sort: (v) => v.model },
+    {
+      key: 'trailer',
+      label: 'Naczepa',
+      render: (v) => {
+        if (vehicleModel(v).cls !== 'tractor') return <span className="muted">–</span>
+        const t = trailerOf(v)
+        const next = queueEnd(v, now).trailerId
+        const nextT = next !== v.trailerId ? trailers.find((x) => x.id === next) : null
+        return (
+          <>
+            {t ? (
+              <button
+                className="link"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  selectTrailer(t.id)
+                }}
+              >
+                {t.name}
+              </button>
+            ) : (
+              <span className="muted">solo</span>
+            )}
+            {t && <span className="sub"> {trailerModel(t).name}</span>}
+            {nextT && <div className="sub">jedzie po {nextT.name}</div>}
+          </>
+        )
+      },
+      sort: (v) => trailerOf(v)?.name ?? '',
+    },
+    { key: 'cap', label: 'Zabudowa i ładowność', render: (v) => capText(v, trailerOf(v)) },
     {
       key: 'status',
       label: 'Teraz',
@@ -337,6 +390,37 @@ function FleetTab() {
       rowKey={(v) => v.id}
       selectedKey={selection?.kind === 'vehicle' ? selection.id : null}
       onRowClick={(v) => select(v.id)}
+    />
+  )
+}
+
+function TrailersTable() {
+  const vehicles = useGame((s) => s.vehicles)
+  const trailers = useGame((s) => s.trailers)
+  const selection = useGame((s) => s.selection)
+  const select = useGame((s) => s.selectTrailer)
+
+  const columns: Column<Trailer>[] = [
+    { key: 'name', label: 'Naczepa', render: (t) => <strong>{t.name}</strong>, sort: (t) => t.name },
+    { key: 'model', label: 'Typ', render: (t) => trailerModel(t).name, sort: (t) => t.model },
+    { key: 'cap', label: 'Zabudowa i ładowność', render: (t) => trailerCapText(t) },
+    {
+      key: 'status',
+      label: 'Gdzie / status',
+      render: (t) => {
+        const st = trailerStatus(t, vehicles)
+        return <span className={`status status-${st.tone}`}>{st.text}</span>
+      },
+      sort: (t) => trailerStatus(t, vehicles).text,
+    },
+  ]
+  return (
+    <DataTable
+      rows={trailers}
+      columns={columns}
+      rowKey={(t) => t.id}
+      selectedKey={selection?.kind === 'trailer' ? selection.id : null}
+      onRowClick={(t) => select(t.id)}
     />
   )
 }

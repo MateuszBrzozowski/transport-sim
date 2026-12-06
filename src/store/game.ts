@@ -6,10 +6,10 @@ import { DEFAULT_BASE, nearestTown } from '../data/places'
 import { fetchRoute } from '../routing/osrm'
 import { type ClockState, gameTime, realtimeClock, withSpeed } from '../sim/clock'
 import { acceptOffer, cancelTerms, findJob, planLateness } from '../sim/contract'
-import { buildPhases, cutQueue, isLoaded, jobEndsAt, phaseEndPos, queueEnd } from '../sim/job'
+import { buildPhases, cutQueue, isLoaded, jobEndsAt, jobEndsAtBase, phaseEndPos, queueEnd } from '../sim/job'
 import { isOnMarket, offerById } from '../sim/market'
 import type { GameEvent, Job, LngLat, Offer, Order, Place, Route, Trailer, Vehicle } from '../sim/types'
-import { coupleTrailer, routeFor } from '../sim/vehicles'
+import { capacityOf, cannotCarry, coupleTrailer, isIdleTractor, isTrailerFree, routeFor, samePlace, swapTrailer } from '../sim/vehicles'
 
 export type Fetch<T> =
   | { status: 'loading' }
@@ -25,8 +25,6 @@ export interface Plan {
   orderId: string
   aToB: Fetch<Route>
   vehicleId: string | null
-  /** Naczepa dla ciągnika (może być do podpięcia w bazie). */
-  trailerId: string | null
   /** Skąd liczony jest dojazd; jeśli kolejka pojazdu się zmieni, plan jest nieaktualny. */
   fromPos: LngLat | null
   toA: Fetch<Route> | null
@@ -36,6 +34,7 @@ export type Selection =
   | { kind: 'offer'; id: string }
   | { kind: 'order'; id: string }
   | { kind: 'vehicle'; id: string }
+  | { kind: 'trailer'; id: string }
   | { kind: 'base' }
   | null
 
@@ -65,19 +64,24 @@ interface GameState {
   selectOffer(id: string): void
   selectOrder(id: string): void
   selectVehicle(id: string): void
+  selectTrailer(id: string): void
   selectBase(): void
   clearSelection(): void
   /** Bierze ofertę z giełdy: staje się zleceniem gracza. */
   takeOffer(id: string): void
-  planVehicle(vehicleId: string, trailerId: string | null): void
+  planVehicle(vehicleId: string): void
   confirmPlan(): void
   /** Cofa przydział pojazdu; zlecenie wraca do „przyjęte”. */
   unassign(orderId: string): void
   /** Rezygnacja: darmowa (zlecenie wraca na giełdę) albo z karą. */
   cancelOrder(orderId: string): void
   returnToBase(vehicleId: string): Promise<void>
-  /** Podpina naczepę do ciągnika w bazie (null = odpina). */
+  /** Przepięcie od ręki: ciągnik stoi przy naczepie (null = odpina, na razie tylko w bazie). */
   setTrailer(vehicleId: string, trailerId: string | null): void
+  /** Ciągnik bez zadań bierze naczepę: od ręki, gdy stoi przy niej, inaczej jedzie po nią (zadanie `trailer`). */
+  fetchTrailer(vehicleId: string, trailerId: string): Promise<void>
+  /** Zdejmuje zadanie z kolejki pojazdu (i wszystkie po nim); zlecenia z nich wracają do „przyjęte”. */
+  cancelJob(vehicleId: string, jobIndex: number): void
   setSpeed(speed: number): void
   settle(gameNow: number): void
   dismissNotice(id: number): void
@@ -128,14 +132,14 @@ export const useGame = create<GameState>()(
       const log = (event: GameEvent) => set({ events: pushEvents(get().events, event) })
       const notify = (text: string, tone: Notice['tone'], target: Selection): Notice => ({ id: ++noticeSeq, text, tone, target })
 
-      const samePlan = (orderId: string, vehicleId: string, trailerId: string | null) => {
+      const samePlan = (orderId: string, vehicleId: string) => {
         const p = get().plan
-        return p?.orderId === orderId && p.vehicleId === vehicleId && p.trailerId === trailerId
+        return p?.orderId === orderId && p.vehicleId === vehicleId
       }
 
       /** Wyznacza trasę A→B zlecenia (do podglądu na mapie i do planu). */
       const loadRoute = async (o: Offer) => {
-        const empty = { orderId: o.id, vehicleId: null, trailerId: null, fromPos: null, toA: null }
+        const empty = { orderId: o.id, vehicleId: null, fromPos: null, toA: null }
         const cached = routeCache.get(o.id)
         if (cached) return set({ plan: { ...empty, aToB: { status: 'ready', value: cached } } })
         set({ plan: { ...empty, aToB: { status: 'loading' } } })
@@ -156,17 +160,22 @@ export const useGame = create<GameState>()(
           return true
         }
         if (isLoaded(found.job, now)) return false
-        const { vehicle, releasedOrderIds } = cutQueue(found.vehicle, found.jobIndex, now, placeName)
+        cutVehicleQueue(found.vehicle, found.jobIndex, now, order.id)
+        return true
+      }
+
+      /** Tnie kolejkę pojazdu od `jobIndex`; zlecenia z wyciętych zadań wracają do „przyjęte”. */
+      const cutVehicleQueue = (v: Vehicle, jobIndex: number, now: number, mainOrderId: string | null) => {
+        const { vehicle, releasedOrderIds } = cutQueue(v, jobIndex, now, placeName)
         const released = new Set(releasedOrderIds)
         set({
           vehicles: get().vehicles.map((v) => (v.id === vehicle.id ? vehicle : v)),
           orders: get().orders.map((o) => (released.has(o.id) ? { ...o, status: 'accepted', vehicleId: null } : o)),
         })
-        const others = get().orders.filter((o) => released.has(o.id) && o.id !== order.id)
+        const others = get().orders.filter((o) => released.has(o.id) && o.id !== mainOrderId)
         if (others.length > 0) {
           log({ at: now, warn: true, text: `${vehicle.name}: zdjęto też dalsze zlecenia z kolejki (${others.map((o) => `#${o.no}`).join(', ')})` })
         }
-        return true
       }
 
       return {
@@ -189,6 +198,8 @@ export const useGame = create<GameState>()(
 
         selectVehicle: (id) => set({ selection: { kind: 'vehicle', id }, plan: null }),
 
+        selectTrailer: (id) => set({ selection: { kind: 'trailer', id }, plan: null }),
+
         selectBase: () => set({ selection: { kind: 'base' }, plan: null }),
 
         clearSelection: () => set({ selection: null, plan: null }),
@@ -205,21 +216,20 @@ export const useGame = create<GameState>()(
           log({ at: now, text: `Przyjęto zlecenie #${offer.no}: ${offer.from.name} → ${offer.to.name}, ${offer.cargo}` })
         },
 
-        planVehicle: async (vehicleId, trailerId) => {
+        planVehicle: async (vehicleId) => {
           const { plan, vehicles, orders } = get()
           const v = vehicles.find((x) => x.id === vehicleId)
           const order = orders.find((o) => o.id === plan?.orderId)
           if (!plan || !v || !order || order.status !== 'accepted') return
           const from = queueEnd(v, nowInGame())
-          // Zmiana samej naczepy nie zmienia dojazdu do A.
-          const sameVehicle = plan.vehicleId === vehicleId && plan.toA?.status === 'ready'
-          set({ plan: { ...plan, vehicleId, trailerId, fromPos: from.pos, toA: sameVehicle ? plan.toA : { status: 'loading' } } })
-          if (sameVehicle) return
+          const fresh = plan.fromPos && samePlace(plan.fromPos, from.pos)
+          if (plan.vehicleId === vehicleId && plan.toA?.status === 'ready' && fresh) return
+          set({ plan: { ...plan, vehicleId, fromPos: from.pos, toA: { status: 'loading' } } })
           try {
             const route = await fetchRoute(from.pos, order.from.pos)
-            if (samePlan(order.id, vehicleId, trailerId)) set({ plan: { ...get().plan!, toA: { status: 'ready', value: route } } })
+            if (samePlan(order.id, vehicleId)) set({ plan: { ...get().plan!, toA: { status: 'ready', value: route } } })
           } catch (e) {
-            if (samePlan(order.id, vehicleId, trailerId)) set({ plan: { ...get().plan!, toA: { status: 'error', message: errMsg(e) } } })
+            if (samePlan(order.id, vehicleId)) set({ plan: { ...get().plan!, toA: { status: 'error', message: errMsg(e) } } })
           }
         },
 
@@ -227,19 +237,18 @@ export const useGame = create<GameState>()(
           const { plan, orders } = get()
           if (plan?.aToB.status !== 'ready' || plan.toA?.status !== 'ready') return
           const order = orders.find((o) => o.id === plan.orderId)
-          let v = get().vehicles.find((x) => x.id === plan.vehicleId)
+          const v = get().vehicles.find((x) => x.id === plan.vehicleId)
           if (!v || !order || order.status !== 'accepted') return
           const now = nowInGame()
           const from = queueEnd(v, now)
           if (plan.fromPos && (from.pos[0] !== plan.fromPos[0] || from.pos[1] !== plan.fromPos[1])) {
             // Kolejka pojazdu zmieniła się w międzyczasie: liczymy dojazd od nowa.
             set({ plan: { ...plan, vehicleId: null, toA: null } })
-            return get().planVehicle(v.id, plan.trailerId)
+            return get().planVehicle(v.id)
           }
-          if (plan.trailerId !== v.trailerId) {
-            get().setTrailer(v.id, plan.trailerId)
-            v = get().vehicles.find((x) => x.id === plan.vehicleId)!
-          }
+          // Zestaw po kolejce musi pasować (naczepa mogła się zmienić w międzyczasie).
+          const trailer = get().trailers.find((t) => t.id === from.trailerId) ?? null
+          if (cannotCarry(capacityOf(v, trailer), order)) return set({ plan: { ...plan, vehicleId: null, toA: null } })
           const a = order.from.name
           const b = order.to.name
           const job: Job = {
@@ -257,8 +266,8 @@ export const useGame = create<GameState>()(
           const late = planLateness(order, job)
           const queued = v.jobs.length > 0
           set({
-            vehicles: get().vehicles.map((x) => (x.id === v!.id ? { ...x, jobs: [...x.jobs, job] } : x)),
-            orders: get().orders.map((o) => (o.id === order.id ? { ...o, status: 'assigned', vehicleId: v!.id } : o)),
+            vehicles: get().vehicles.map((x) => (x.id === v.id ? { ...x, jobs: [...x.jobs, job] } : x)),
+            orders: get().orders.map((o) => (o.id === order.id ? { ...o, status: 'assigned', vehicleId: v.id } : o)),
             selection: { kind: 'order', id: order.id },
             plan: null,
           })
@@ -330,11 +339,49 @@ export const useGame = create<GameState>()(
           log({ at: nowInGame(), text: `${v?.name}: ${trailerId ? 'podpięto' : 'odpięto'} naczepę ${name}` })
         },
 
+        fetchTrailer: async (vehicleId, trailerId) => {
+          const ok = () => {
+            const v = get().vehicles.find((x) => x.id === vehicleId)
+            const t = get().trailers.find((x) => x.id === trailerId)
+            return v && t && isIdleTractor(v) && isTrailerFree(t, get().vehicles) ? { v, t } : null
+          }
+          const first = ok()
+          if (!first) throw new Error('Ciągnik ma zadania albo naczepa nie jest już wolna')
+          if (samePlace(first.v.pos, first.t.pos)) return get().setTrailer(vehicleId, trailerId)
+          const route = await fetchRoute(first.v.pos, first.t.pos)
+          const again = ok()
+          if (!again || again.v.pos !== first.v.pos) throw new Error('Stan ciągnika lub naczepy zmienił się, spróbuj jeszcze raz')
+          const { v, t } = again
+          const place = t.atBase ? get().base.name : t.locName
+          const now = nowInGame()
+          const job: Job = {
+            kind: 'trailer',
+            orderId: null,
+            trailerId,
+            endAtBase: t.atBase,
+            endPlaceName: place,
+            phases: buildPhases(now, v.pos, [{ kind: 'drive', label: `Jazda po naczepę ${t.name}: ${place}`, route: routeFor(v, route) }]),
+          }
+          // Wpis „Jazda po naczepę…” doda dziennik etapów w `settle`.
+          set({ vehicles: get().vehicles.map((x) => (x.id === vehicleId ? { ...x, jobs: [job] } : x)) })
+        },
+
+        cancelJob: (vehicleId, jobIndex) => {
+          const v = get().vehicles.find((x) => x.id === vehicleId)
+          const job = v?.jobs[jobIndex]
+          if (!v || !job) return
+          const now = nowInGame()
+          if (job.kind === 'order' && isLoaded(job, now)) return
+          cutVehicleQueue(v, jobIndex, now, null)
+          log({ at: now, text: `${v.name}: odwołano zadanie (${job.phases[0].label})` })
+        },
+
         setSpeed: (speed) => set({ clock: withSpeed(get().clock, speed, Date.now()) }),
 
         /** Rozlicza etapy, które minęły (także gdy karta była zamknięta), i pilnuje terminów. */
         settle: (now) => {
           const { vehicles, orders } = get()
+          let trailers = get().trailers
           const added: GameEvent[] = []
           const notices: Notice[] = []
           const finished = new Map<string, Partial<Order>>()
@@ -363,16 +410,23 @@ export const useGame = create<GameState>()(
                 const text = `${v.name}: zlecenie #${order?.no} dostarczone${late.delivery ? ' po terminie' : ''}${tail}`
                 added.push({ at: end, important: true, warn: late.delivery, text })
                 if (!rest.length) notices.push(notify(text, 'ok', { kind: 'vehicle', id: v.id }))
-              } else {
+              } else if (job.kind === 'return') {
                 added.push({ at: end, text: `${v.name}: w bazie` })
               }
-              v = {
-                ...v,
-                jobs: rest,
-                loggedPhase: -1,
-                pos: phaseEndPos(job.phases[job.phases.length - 1]),
-                atBase: job.kind === 'return',
-                locName: job.endPlaceName,
+              const spot = { pos: phaseEndPos(job.phases[job.phases.length - 1]), atBase: jobEndsAtBase(job), locName: job.endPlaceName }
+              v = { ...v, jobs: rest, loggedPhase: -1, ...spot }
+              if (job.kind === 'trailer' && job.trailerId) {
+                // Dojechał do naczepy: podpina ją, a dotychczasową zostawia w tym miejscu.
+                const old = trailers.find((t) => t.id === v.trailerId)
+                const next = trailers.find((t) => t.id === job.trailerId)
+                const swapped = swapTrailer([v], trailers, v.id, job.trailerId, spot)
+                v = swapped.vehicles[0]
+                trailers = swapped.trailers
+                added.push({
+                  at: end,
+                  important: !rest.length,
+                  text: `${v.name}: podpięto naczepę ${next?.name}${old ? `, zostawiono ${old.name}` : ''} (${spot.locName})`,
+                })
               }
             }
             if (v !== orig) changed = true
@@ -409,6 +463,7 @@ export const useGame = create<GameState>()(
           }
           set({
             vehicles: nextVehicles,
+            trailers,
             orders: nextOrders,
             events: pushEvents(get().events, ...added),
             notices: [...get().notices, ...notices].slice(-5),

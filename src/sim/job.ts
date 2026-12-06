@@ -53,22 +53,29 @@ export function isLoaded(job: Job, now: number): boolean {
   return !!load && now >= load.startAt
 }
 
+/** Czy pojazd po zadaniu stoi w bazie. */
+export const jobEndsAtBase = (job: Job) => job.kind === 'return' || !!job.endAtBase
+
 /** Gdzie i kiedy pojazd skończy wszystkie zadania z kolejki: stąd liczymy kolejne. */
 export interface QueueEnd {
   at: number
   pos: LngLat
   atBase: boolean
   locName: string
+  /** Naczepa ciągnika po całej kolejce (zadanie `trailer` ją zmienia). */
+  trailerId: string | null
 }
 
 export function queueEnd(v: Vehicle, now: number): QueueEnd {
   const last = v.jobs[v.jobs.length - 1]
-  if (!last) return { at: now, pos: v.pos, atBase: v.atBase, locName: v.locName }
+  const trailerId = v.jobs.findLast((j) => j.kind === 'trailer')?.trailerId ?? v.trailerId
+  if (!last) return { at: now, pos: v.pos, atBase: v.atBase, locName: v.locName, trailerId }
   return {
     at: Math.max(now, jobEndsAt(last)),
     pos: phaseEndPos(last.phases[last.phases.length - 1]),
-    atBase: last.kind === 'return',
+    atBase: jobEndsAtBase(last),
     locName: last.endPlaceName,
+    trailerId,
   }
 }
 

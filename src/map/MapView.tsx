@@ -311,6 +311,13 @@ function focusSelection(map: MlMap) {
   const { selection, vehicles, orders, base, seed } = useGame.getState()
   if (!selection) return
   if (selection.kind === 'base') return map.easeTo({ center: base.pos, duration: 700 })
+  if (selection.kind === 'trailer') {
+    const t = useGame.getState().trailers.find((x) => x.id === selection.id)
+    const owner = vehicles.find((v) => v.id === t?.vehicleId)
+    const pos = owner ? vehicleView(owner, nowInGame()).pos : t?.pos
+    if (pos) map.easeTo({ center: pos, duration: 700 })
+    return
+  }
   if (selection.kind === 'vehicle') {
     const v = vehicles.find((x) => x.id === selection.id)
     if (v && (v.jobs.length > 0 || !v.atBase)) map.easeTo({ center: vehicleView(v, nowInGame()).pos, duration: 700 })

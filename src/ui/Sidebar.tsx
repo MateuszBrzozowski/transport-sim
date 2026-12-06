@@ -1,13 +1,23 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import { cancelTerms, findJob, lateness, orderStage, planLateness } from '../sim/contract'
 import { buildPhases, jobEndsAt, queueEnd, vehicleView } from '../sim/job'
 import { REACH_NAMES, isOnMarket, offerById } from '../sim/market'
-import type { Job, Offer, Order, Phase, Vehicle } from '../sim/types'
-import { CLASS_NAMES, dispatchOptions, routeFor, trailerModel, vehicleModel } from '../sim/vehicles'
-import { BODY_NAMES } from '../sim/vehicles'
+import type { Job, Offer, Order, Phase, Trailer, Vehicle } from '../sim/types'
+import {
+  CLASS_NAMES,
+  dispatchOptions,
+  isIdleTractor,
+  isTrailerFree,
+  routeFor,
+  samePlace,
+  estDriveMs,
+  swapOptions,
+  trailerModel,
+  vehicleModel,
+} from '../sim/vehicles'
 import { useGame, useGameNow } from '../store/game'
-import { LateBadges, StageBadge, bodiesText, capText, cargoText, unitText } from './common'
-import { fmtDateTime, fmtDuration, fmtKm, fmtTime, fmtTons, fmtWhen, fmtWindow } from './format'
+import { LateBadges, StageBadge, bodiesText, capText, cargoText, trailerCapText, trailerStatus, unitText } from './common'
+import { fmtDateTime, fmtDuration, fmtKm, fmtTime, fmtWhen, fmtWindow } from './format'
 
 export function Sidebar() {
   const selection = useGame((s) => s.selection)
@@ -16,6 +26,7 @@ export function Sidebar() {
       {selection?.kind === 'offer' && <OfferDetails id={selection.id} />}
       {selection?.kind === 'order' && <OrderDetails id={selection.id} />}
       {selection?.kind === 'vehicle' && <VehicleDetails id={selection.id} />}
+      {selection?.kind === 'trailer' && <TrailerDetails id={selection.id} />}
       {selection?.kind === 'base' && <BaseDetails />}
       {!selection && <p className="hint">Wybierz ofertę z giełdy, swoje zlecenie albo pojazd.</p>}
       <EventLog />
@@ -169,8 +180,10 @@ function Assign({ order, now }: { order: Order; now: number }) {
 
   const options = dispatchOptions(order, vehicles, trailers, now)
     .map((opt) => ({ ...opt, v: vehicles.find((x) => x.id === opt.vehicleId)!, t: trailers.find((x) => x.id === opt.trailerId) ?? null }))
-    .sort((x, y) => Number(!!x.problem) - Number(!!y.problem) || x.estArrival - y.estArrival)
-
+    .sort((x, y) => x.estArrival - y.estArrival)
+  const fits = options.filter((o) => !o.problem)
+  const misfits = options.filter((o) => o.problem)
+  const swaps = swapOptions(order, vehicles, trailers)
   const planned = vehicles.find((x) => x.id === plan?.vehicleId)
   let preview: { phases: Phase[]; job: Job } | null = null
   if (planned && toA?.status === 'ready' && aToB?.status === 'ready') {
@@ -189,37 +202,60 @@ function Assign({ order, now }: { order: Order; now: number }) {
   return (
     <>
       <h3>Przydziel pojazd</h3>
+      <p className="hint">
+        Pojazdy w obecnym zestawie, od końca ich kolejki zadań. Kolejność: szacowany przyjazd na załadunek (z odległości w linii
+        prostej, dokładny czas po wybraniu).
+      </p>
+      {fits.length === 0 && <p className="hint">Żaden pojazd w obecnym zestawie nie pasuje.</p>}
       <ul className="list">
-        {options.map(({ v, t, trailerId, problem, from, estArrival }) => (
-          <li key={`${v.id}-${trailerId}`}>
+        {fits.map(({ v, t, from, estArrival }) => (
+          <li key={v.id}>
             <button
-              className={plan?.vehicleId === v.id && plan.trailerId === trailerId ? 'row active' : 'row'}
-              disabled={aToB?.status !== 'ready' || !!problem}
-              onClick={() => planVehicle(v.id, trailerId)}
+              className={plan?.vehicleId === v.id ? 'row active' : 'row'}
+              disabled={aToB?.status !== 'ready'}
+              onClick={() => planVehicle(v.id)}
             >
               <strong>
                 {v.name}
                 {t && ` + ${t.name}`} <small>{t ? trailerModel(t).name : vehicleModel(v).name}</small>
               </strong>
-              {problem ? (
-                <span className="error">{problem}</span>
-              ) : (
-                <>
-                  <span>
-                    {v.jobs.length === 0 ? 'wolny teraz' : `wolny od ${fmtWhen(from.at, now)}`},{' '}
-                    {from.atBase ? 'w bazie' : `okolice: ${from.locName}`}
-                    {t && t.id !== v.trailerId && ' · podepnie naczepę w bazie'}
-                  </span>
-                  <span className={estArrival > order.loadTo ? 'error' : ''}>
-                    ≈ na załadunku {fmtWhen(estArrival, now)}
-                    {estArrival > order.loadTo && ' (po oknie)'}
-                  </span>
-                </>
-              )}
+              <span>
+                {v.jobs.length === 0 ? 'wolny teraz' : `wolny od ${fmtWhen(from.at, now)}`}, {from.atBase ? 'w bazie' : `okolice: ${from.locName}`}
+                {t && t.id !== v.trailerId && ` · po podpięciu ${t.name}`}
+              </span>
+              <span className={estArrival > order.loadTo ? 'error' : ''}>
+                ≈ na załadunku {fmtWhen(estArrival, now)}
+                {estArrival > order.loadTo && ' (po oknie)'}
+              </span>
             </button>
           </li>
         ))}
       </ul>
+      {swaps.length > 0 && (
+        <>
+          <h3>Pasowałyby po przepięciu naczepy</h3>
+          <ul className="list">
+            {swaps.map((s) => (
+              <SwapRow key={`${s.vehicleId}-${s.trailerId}`} {...s} />
+            ))}
+          </ul>
+        </>
+      )}
+      {misfits.length > 0 && (
+        <details className="misfits">
+          <summary>Nie pasują ({misfits.length})</summary>
+          <ul className="plain">
+            {misfits.map(({ v, t, problem }) => (
+              <li key={v.id}>
+                <strong>{v.name}</strong> <span className="muted">{t ? `${t.name} ${trailerModel(t).name}` : vehicleModel(v).name}</span>
+                <br />
+                <span className="error">{problem}</span>
+                {v.jobs.length > 0 && vehicleModel(v).cls === 'tractor' && <span className="muted"> · ma zadania, nie przepnie naczepy</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {toA?.status === 'loading' && <p>Wyznaczam dojazd do punktu A…</p>}
       {toA?.status === 'error' && <p className="error">Nie udało się wyznaczyć dojazdu: {toA.message}</p>}
       {preview && late && (
@@ -236,6 +272,66 @@ function Assign({ order, now }: { order: Order; now: number }) {
         </>
       )}
     </>
+  )
+}
+
+/** Akcja asynchroniczna z komunikatem o błędzie (np. wyznaczanie trasy). */
+function useAction() {
+  const [state, setState] = useState<'idle' | 'loading' | { error: string }>('idle')
+  const run = async (fn: () => Promise<void> | void) => {
+    setState('loading')
+    try {
+      await fn()
+      setState('idle')
+    } catch (e) {
+      setState({ error: e instanceof Error ? e.message : String(e) })
+    }
+  }
+  return { loading: state === 'loading', error: typeof state === 'object' ? state.error : null, run }
+}
+
+/** Ciągnik + wolna naczepa: przepięcie od ręki albo dojazd po nią. */
+function CoupleRow({ v, t, title }: { v: Vehicle; t: Trailer; title: ReactNode }) {
+  const fetchTrailer = useGame((s) => s.fetchTrailer)
+  const trailers = useGame((s) => s.trailers)
+  const { loading, error, run } = useAction()
+  const here = samePlace(v.pos, t.pos)
+  const old = trailers.find((x) => x.id === v.trailerId)
+  const where = t.atBase ? 'w bazie' : `okolice: ${t.locName}`
+  return (
+    <li>
+      <button className="row" disabled={loading} onClick={() => run(() => fetchTrailer(v.id, t.id))}>
+        <strong>{title}</strong>
+        <span>
+          {here
+            ? `podepnie od ręki (${where})`
+            : `dojedzie po nią (${where}), ≈ ${fmtDuration(estDriveMs(v, v.pos, t.pos) / 1000)}`}
+          {old && ` · zostawi ${old.name} ${here ? 'tutaj' : 'na jej miejscu'}`}
+        </span>
+        {loading && <span>Wyznaczam trasę…</span>}
+        {error && <span className="error">{error}</span>}
+      </button>
+    </li>
+  )
+}
+
+function SwapRow({ vehicleId, trailerId }: { vehicleId: string; trailerId: string }) {
+  const v = useGame((s) => s.vehicles.find((x) => x.id === vehicleId))
+  const t = useGame((s) => s.trailers.find((x) => x.id === trailerId))
+  const trailers = useGame((s) => s.trailers)
+  if (!v || !t) return null
+  const own = trailers.find((x) => x.id === v.trailerId)
+  return (
+    <CoupleRow
+      v={v}
+      t={t}
+      title={
+        <>
+          {v.name} <small>{own ? `teraz ${own.name} ${trailerModel(own).name}` : 'solo'}</small> → {t.name}{' '}
+          <small>{trailerModel(t).name}</small>
+        </>
+      }
+    />
   )
 }
 
@@ -268,13 +364,17 @@ function VehicleDetails({ id }: { id: string }) {
   const orders = useGame((s) => s.orders)
   const trailers = useGame((s) => s.trailers)
   const selectOrder = useGame((s) => s.selectOrder)
+  const selectTrailer = useGame((s) => s.selectTrailer)
+  const cancelJob = useGame((s) => s.cancelJob)
   if (!v) return null
   const view = vehicleView(v, now)
   const model = vehicleModel(v)
   const trailer = trailers.find((t) => t.id === v.trailerId) ?? null
   const jobTitle = (j: Job) => {
     const o = orders.find((x) => x.id === j.orderId)
-    return o ? `Zlecenie #${o.no}: ${o.from.name} → ${o.to.name}` : 'Powrót do bazy'
+    if (o) return `Zlecenie #${o.no}: ${o.from.name} → ${o.to.name}`
+    if (j.kind === 'trailer') return `Jazda po naczepę ${trailers.find((t) => t.id === j.trailerId)?.name ?? ''}`
+    return 'Powrót do bazy'
   }
 
   return (
@@ -283,7 +383,15 @@ function VehicleDetails({ id }: { id: string }) {
       <p>
         {model.name}
         {model.cls !== 'tractor' && ` (${CLASS_NAMES[model.cls]})`}
-        {trailer && ` + ${trailer.name} ${trailerModel(trailer).name}`}
+        {trailer && (
+          <>
+            {' + '}
+            <button className="link" onClick={() => selectTrailer(trailer.id)}>
+              {trailer.name}
+            </button>{' '}
+            {trailerModel(trailer).name}
+          </>
+        )}
         <br />
         <span className="muted">
           {capText(v, trailer)} · spalanie {model.fuelL100} l/100 km{model.cls === 'tractor' && ' (solo)'}
@@ -298,7 +406,12 @@ function VehicleDetails({ id }: { id: string }) {
                 {jobTitle(j)}
               </button>
             ) : (
-              jobTitle(j)
+              <>
+                {jobTitle(j)}{' '}
+                <button className="link" onClick={() => (i === v.jobs.length - 1 || confirm('Z kolejki zejdą też kolejne zadania. Dalej?')) && cancelJob(v.id, i)}>
+                  odwołaj
+                </button>
+              </>
             )}
             {i > 0 && <span className="muted"> · start {fmtWhen(j.phases[0].startAt, now)}</span>}
           </h3>
@@ -315,7 +428,7 @@ function VehicleDetails({ id }: { id: string }) {
         </div>
       ))}
       {v.jobs.length === 0 && <p className="hint">Wybierz zlecenie w „Moje zlecenia”, żeby przydzielić pojazd.</p>}
-      {vehicleModel(v).cls === 'tractor' && v.atBase && v.jobs.length === 0 && <TrailerPicker v={v} />}
+      {vehicleModel(v).cls === 'tractor' && <TrailerPicker v={v} />}
       <ReturnToBase v={v} now={now} />
     </section>
   )
@@ -349,33 +462,113 @@ function ReturnToBase({ v, now }: { v: Vehicle; now: number }) {
 }
 
 function TrailerPicker({ v }: { v: Vehicle }) {
+  const vehicles = useGame((s) => s.vehicles)
   const trailers = useGame((s) => s.trailers)
   const setTrailer = useGame((s) => s.setTrailer)
-  const free = trailers.filter((t) => t.atBase && !t.vehicleId)
+  if (!isIdleTractor(v)) return null
+  const free = trailers
+    .filter((t) => isTrailerFree(t, vehicles))
+    .sort((a, b) => estDriveMs(v, v.pos, a.pos) - estDriveMs(v, v.pos, b.pos))
   return (
     <>
-      <h3>Naczepa</h3>
+      <h3>Zmień naczepę</h3>
       <ul className="list">
-        {v.trailerId && (
+        {v.trailerId && v.atBase && (
           <li>
             <button className="row" onClick={() => setTrailer(v.id, null)}>
               <strong>Odepnij naczepę</strong>
+              <span>zostanie w bazie, ciągnik jedzie solo</span>
             </button>
           </li>
         )}
         {free.map((t) => (
-          <li key={t.id}>
-            <button className="row" onClick={() => setTrailer(v.id, t.id)}>
-              <strong>
-                Podepnij {t.name} <small>{trailerModel(t).name}</small>
-              </strong>
-              <span>{capText(v, t)}</span>
-            </button>
-          </li>
+          <CoupleRow
+            key={t.id}
+            v={v}
+            t={t}
+            title={
+              <>
+                {t.name} <small>{trailerModel(t).name}</small> <small className="muted">{trailerCapText(t)}</small>
+              </>
+            }
+          />
         ))}
       </ul>
-      {free.length === 0 && <p className="hint">W bazie nie ma wolnych naczep.</p>}
+      {free.length === 0 && <p className="hint">Brak wolnych naczep.</p>}
     </>
+  )
+}
+
+function TrailerDetails({ id }: { id: string }) {
+  const t = useGame((s) => s.trailers.find((x) => x.id === id))
+  const vehicles = useGame((s) => s.vehicles)
+  const selectVehicle = useGame((s) => s.selectVehicle)
+  const setTrailer = useGame((s) => s.setTrailer)
+  if (!t) return null
+  const st = trailerStatus(t, vehicles)
+  const owner = vehicles.find((v) => v.id === t.vehicleId)
+  const free = isTrailerFree(t, vehicles)
+  const tractors = vehicles
+    .filter(isIdleTractor)
+    .sort((a, b) => estDriveMs(a, a.pos, t.pos) - estDriveMs(b, b.pos, t.pos))
+  return (
+    <section className="card">
+      <h2>{t.name}</h2>
+      <p>
+        {trailerModel(t).name}
+        <br />
+        <span className="muted">{trailerCapText(t)}</span>
+      </p>
+      <p className={`status status-${st.tone}`}>
+        {owner ? (
+          <>
+            podpięta do{' '}
+            <button className="link" onClick={() => selectVehicle(owner.id)}>
+              {owner.name}
+            </button>
+            {owner.jobs.length > 0 && ' (w trasie)'}
+          </>
+        ) : (
+          st.text
+        )}
+      </p>
+      {owner && (
+        <>
+          <div className="actions">
+            <button disabled={!isIdleTractor(owner) || !owner.atBase} onClick={() => setTrailer(owner.id, null)}>
+              Odepnij
+            </button>
+          </div>
+          <p className="muted">
+            {owner.jobs.length > 0
+              ? `${owner.name} ma zadania w kolejce: odepnij po ich zakończeniu.`
+              : !owner.atBase
+                ? 'Odpiąć można na razie tylko w bazie.'
+                : `Naczepa zostanie wolna w bazie, ${owner.name} będzie solo.`}
+          </p>
+        </>
+      )}
+      {free && (
+        <>
+          <h3>Podepnij do ciągnika</h3>
+          <ul className="list">
+            {tractors.map((v) => (
+              <CoupleRow
+                key={v.id}
+                v={v}
+                t={t}
+                title={
+                  <>
+                    {v.name} <small>{v.atBase ? 'w bazie' : `okolice: ${v.locName}`}</small>
+                  </>
+                }
+              />
+            ))}
+          </ul>
+          {tractors.length === 0 && <p className="hint">Brak ciągników bez zadań. Zmienić naczepę może tylko ciągnik z pustą kolejką.</p>}
+        </>
+      )}
+    </section>
   )
 }
 
@@ -385,7 +578,8 @@ function BaseDetails() {
   const trailers = useGame((s) => s.trailers)
   const select = useGame((s) => s.selectVehicle)
   const here = vehicles.filter((v) => v.atBase && v.jobs.length === 0)
-  const freeTrailers = trailers.filter((t) => t.atBase && !t.vehicleId)
+  const selectTrailer = useGame((s) => s.selectTrailer)
+  const freeTrailers = trailers.filter((t) => t.atBase && isTrailerFree(t, vehicles))
   return (
     <section className="card">
       <h2>Baza {base.name}</h2>
@@ -403,11 +597,15 @@ function BaseDetails() {
       </ul>
       <h3>Wolne naczepy</h3>
       {freeTrailers.length === 0 && <p className="hint">Brak.</p>}
-      <ul className="plain">
+      <ul className="list">
         {freeTrailers.map((t) => (
           <li key={t.id}>
-            <strong>{t.name}</strong> {trailerModel(t).name} ({BODY_NAMES[trailerModel(t).capacity.body]},{' '}
-            {fmtTons(trailerModel(t).capacity.capacityKg)})
+            <button className="row" onClick={() => selectTrailer(t.id)}>
+              <strong>
+                {t.name} <small>{trailerModel(t).name}</small>
+              </strong>
+              <span>{trailerCapText(t)}</span>
+            </button>
           </li>
         ))}
       </ul>

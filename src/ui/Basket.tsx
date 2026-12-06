@@ -27,10 +27,26 @@ export function BasketToggle({ id, label }: { id: string; label?: boolean }) {
   )
 }
 
+/** Miejscowość w koszyku i w moich zleceniach: klik przenosi na giełdę i szuka załadunków w niej i w okolicy. */
+export function TownLink({ name, onTown }: { name: string; onTown: (town: string) => void }) {
+  return (
+    <button
+      className="link town"
+      title={`Szukaj na giełdzie załadunków w okolicach: ${name}`}
+      onClick={(e) => {
+        e.stopPropagation()
+        onTown(name)
+      }}
+    >
+      {name}
+    </button>
+  )
+}
+
 type Row = { id: string; offer: Offer | null; step: ChainStep | null; state: 'market' | 'taken' | 'gone' }
 
 /** Koszyk: oferty odłożone z giełdy i szacunkowy plan dnia jednego pojazdu. */
-export function BasketTab({ now }: { now: number }) {
+export function BasketTab({ now, onTown }: { now: number; onTown: (town: string) => void }) {
   const seed = useGame((s) => s.seed)
   const basket = useGame((s) => s.basket)
   const orders = useGame((s) => s.orders)
@@ -82,7 +98,7 @@ export function BasketTab({ now }: { now: number }) {
       render: (r) =>
         r.offer && (
           <>
-            <strong>{r.offer.from.name}</strong>
+            <TownLink name={r.offer.from.name} onTown={onTown} />
             <div className="sub">{fmtWindow(r.offer.loadFrom, r.offer.loadTo, now)}</div>
           </>
         ),
@@ -93,7 +109,7 @@ export function BasketTab({ now }: { now: number }) {
       render: (r) =>
         r.offer && (
           <>
-            <strong>{r.offer.to.name}</strong>
+            <TownLink name={r.offer.to.name} onTown={onTown} />
             <div className="sub">do {fmtWhen(r.offer.deliverBy, now)}</div>
           </>
         ),

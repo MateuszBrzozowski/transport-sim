@@ -11,7 +11,7 @@ import type { LngLat, Offer, Order, Reach, Trailer, Vehicle } from '../sim/types
 import { useGame, useGameNow } from '../store/game'
 import { DataTable, type Column } from './DataTable'
 import { Filters, LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, trailerCapText, trailerStatus, useMarket } from './common'
-import { BasketTab, BasketToggle } from './Basket'
+import { BasketTab, BasketToggle, TownLink } from './Basket'
 import { fmtDuration, fmtMoney, fmtRate, fmtTons, fmtWhen, fmtWindow } from './format'
 
 type Tab = 'market' | 'basket' | 'orders' | 'fleet' | 'finance'
@@ -21,6 +21,8 @@ type Size = 'min' | 'mid' | 'max'
 export function Drawer() {
   const [tab, setTab] = useState<Tab>('market')
   const [size, setSize] = useState<Size>('mid')
+  /** Miejscowość, której załadunków szukamy po przejściu na giełdę z innej zakładki. */
+  const [loadIn, setLoadIn] = useState<string | null>(null)
   const { offers, now } = useMarket()
   const orders = useGame((s) => s.orders)
   const open = orders.filter((o) => o.status === 'accepted' || o.status === 'assigned').length
@@ -28,7 +30,12 @@ export function Drawer() {
 
   const pick = (t: Tab) => {
     setTab(t)
+    setLoadIn(null)
     if (size === 'min') setSize('mid')
+  }
+  const searchLoads = (town: string) => {
+    setTab('market')
+    setLoadIn(town)
   }
 
   return (
@@ -61,9 +68,9 @@ export function Drawer() {
       </div>
       {size !== 'min' && (
         <div className="drawer-body">
-          {tab === 'market' && <MarketTab offers={offers} now={now} />}
-          {tab === 'basket' && <BasketTab now={now} />}
-          {tab === 'orders' && <OrdersTab now={now} />}
+          {tab === 'market' && <MarketTab key={loadIn ?? ''} offers={offers} now={now} loadIn={loadIn} />}
+          {tab === 'basket' && <BasketTab now={now} onTown={searchLoads} />}
+          {tab === 'orders' && <OrdersTab now={now} onTown={searchLoads} />}
           {tab === 'fleet' && <FleetTab />}
           {tab === 'finance' && <FinanceTab now={now} />}
         </div>
@@ -93,7 +100,7 @@ const SIZE_PRESETS: SizePreset[] = [
 ]
 const presetText = (p: SizePreset) => `${p.label} (${BODY_NAMES[p.body]}, do ${fmtTons(p.maxKg)}${p.pallets ? `, ${p.pallets} pal.` : ''})`
 
-function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
+function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; loadIn: string | null }) {
   const base = useGame((s) => s.base)
   const vehicles = useGame((s) => s.vehicles)
   const trailers = useGame((s) => s.trailers)
@@ -103,9 +110,9 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
   const [reach, setReach] = useState<'' | Reach>('')
   const [maxKm, setMaxKm] = useState('')
   const [distFrom, setDistFrom] = useState<'base' | 'fleet'>('base')
-  const [text, setText] = useState('')
+  const [text, setText] = useState(loadIn ?? '')
   /** Gdzie szukać wpisanej miejscowości: w załadunku, rozładunku albo w obu. */
-  const [searchIn, setSearchIn] = useState<'ab' | 'a' | 'b'>('ab')
+  const [searchIn, setSearchIn] = useState<'ab' | 'a' | 'b'>(loadIn ? 'a' : 'ab')
   const [minT, setMinT] = useState('')
   const [maxT, setMaxT] = useState('')
   const [maxPal, setMaxPal] = useState('')
@@ -342,7 +349,7 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
   )
 }
 
-function OrdersTab({ now }: { now: number }) {
+function OrdersTab({ now, onTown }: { now: number; onTown: (town: string) => void }) {
   const orders = useGame((s) => s.orders)
   const vehicles = useGame((s) => s.vehicles)
   const selection = useGame((s) => s.selection)
@@ -367,7 +374,7 @@ function OrdersTab({ now }: { now: number }) {
       label: 'Załadunek',
       render: (o) => (
         <>
-          <strong>{o.from.name}</strong>
+          <TownLink name={o.from.name} onTown={onTown} />
           <div className="sub">{fmtWindow(o.loadFrom, o.loadTo, now)}</div>
         </>
       ),
@@ -378,7 +385,7 @@ function OrdersTab({ now }: { now: number }) {
       label: 'Rozładunek',
       render: (o) => (
         <>
-          <strong>{o.to.name}</strong>
+          <TownLink name={o.to.name} onTown={onTown} />
           <div className="sub">do {fmtWhen(o.deliverBy, now)}</div>
         </>
       ),

@@ -51,6 +51,9 @@ export type Selection =
   | { kind: 'base' }
   | null
 
+/** Ile powiadomień trzymamy naraz (starsze wypadają; wszystko jest też w dzienniku zdarzeń). */
+export const NOTICE_LIMIT = 30
+
 export interface Notice {
   id: number
   text: string
@@ -134,6 +137,7 @@ interface GameState {
   setSpeed(speed: number): void
   settle(gameNow: number): void
   dismissNotice(id: number): void
+  clearNotices(): void
   newGame(): void
 }
 
@@ -214,7 +218,7 @@ export const useGame = create<GameState>()(
         return {
           balance: next,
           ledger: [...entries.sort((a, b) => b.at - a.at), ...ledger].slice(0, MAX_LEDGER),
-          notices: [...notices, ...warn].slice(-5),
+          notices: [...notices, ...warn].slice(-NOTICE_LIMIT),
         }
       }
       const book = (...entries: LedgerEntry[]) => entries.length && set(booked(entries))
@@ -281,7 +285,7 @@ export const useGame = create<GameState>()(
       }
       const needDriver = (v: Vehicle) => {
         if (driverFor(v.id)) return true
-        set({ notices: [...get().notices, notify(`${v.name}: brak kierowcy`, 'warn', { kind: 'vehicle', id: v.id })].slice(-5) })
+        set({ notices: [...get().notices, notify(`${v.name}: brak kierowcy`, 'warn', { kind: 'vehicle', id: v.id })].slice(-NOTICE_LIMIT) })
         return false
       }
       /** Zapisuje czas pracy kierowcy pojazdu na chwilę `now` (przed zmianą jego kolejki). */
@@ -323,7 +327,7 @@ export const useGame = create<GameState>()(
         } catch (e) {
           const text = `${v.name}: nie udało się ułożyć dalszej kolejki (${errMsg(e)})${nos.length ? `, zlecenia ${nos.join(', ')} wróciły do „przyjęte”` : ''}`
           log({ at: nowInGame(), warn: true, text })
-          set({ notices: [...get().notices, notify(text, 'warn', { kind: 'vehicle', id: vehicleId })].slice(-5) })
+          set({ notices: [...get().notices, notify(text, 'warn', { kind: 'vehicle', id: vehicleId })].slice(-NOTICE_LIMIT) })
         } finally {
           setBusy(vehicleId, false)
         }
@@ -605,7 +609,7 @@ export const useGame = create<GameState>()(
             const what = moved.orderId ? `zlecenie #${orderOf(moved.orderId)?.no}` : 'powrót do bazy'
             log({ at: t, text: `${v.name}: ${what} ${delta < 0 ? 'wcześniej' : 'później'} w kolejce` })
           } catch (e) {
-            set({ notices: [...get().notices, notify(`${v.name}: nie zmieniono kolejki (${errMsg(e)})`, 'warn', { kind: 'vehicle', id: vehicleId })].slice(-5) })
+            set({ notices: [...get().notices, notify(`${v.name}: nie zmieniono kolejki (${errMsg(e)})`, 'warn', { kind: 'vehicle', id: vehicleId })].slice(-NOTICE_LIMIT) })
           } finally {
             setBusy(vehicleId, false)
           }
@@ -806,11 +810,12 @@ export const useGame = create<GameState>()(
             balance: money.balance,
             ledger: money.ledger,
             fixedPaidUntil: fixed.paidUntil,
-            notices: [...money.notices, ...notices].slice(-5),
+            notices: [...money.notices, ...notices].slice(-NOTICE_LIMIT),
           })
         },
 
         dismissNotice: (id) => set({ notices: get().notices.filter((n) => n.id !== id) }),
+        clearNotices: () => set({ notices: [] }),
 
         newGame: () => {
           routeCache.clear()

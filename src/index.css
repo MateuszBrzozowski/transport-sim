@@ -118,6 +118,8 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
 }
 .notice-text { border: 0; background: transparent; color: var(--ok-text); font-weight: 600; text-align: left; padding: 8px 12px; }
 .notice-text:hover { background: transparent; text-decoration: underline; }
+.notice-more { display: flex; justify-content: flex-end; align-items: center; gap: 8px; font-size: 12px; }
+.notice-more button { padding: 2px 8px; font-size: 12px; background: var(--surface); }
 
 button:disabled { opacity: .5; cursor: default; }
 .muted { color: var(--muted); }

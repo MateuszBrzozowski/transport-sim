@@ -6,7 +6,7 @@ Ustalenia z 2026-12-06. W kodzie: `src/sim/market.ts` (giełda), `src/sim/contra
 
 - Zlecenia pojawiają się na giełdzie strumieniem, raz więcej, raz mniej. Natężenie zależy od pory dnia i dnia tygodnia: najwięcej w dni robocze rano i w południe, mało w nocy i w weekend. Do tego losowy szum.
 - Każda oferta ma **czas życia na rynku** (od ok. 20 min do kilku godzin). Potem znika, bo „wziął ją ktoś inny”. Innych firm nie symulujemy. Oferta znika najpóźniej 30 min przed końcem okna załadunku.
-- Później, z pieniędzmi: oferty z lepszą stawką żyją krócej.
+- Oferty z lepszą stawką żyją krócej (szybciej „bierze je ktoś inny”).
 - **Rynek liczy się z czasu, nie z ticków:** oferty z danego 5-minutowego odcinka czasu wynikają z ziarna gry i numeru odcinka. Po zamknięciu karty i powrocie giełda jest taka, jaka powinna być o tej godzinie. W zapisie trzymamy tylko ziarno i zlecenia wzięte przez gracza.
 - Skala: ok. 3,5–4 tys. ofert na dobę w dzień roboczy (naraz ok. 600–1400), w niedzielę 200–300 naraz. To wciąż ułamek realnej giełdy; resztę rynku „mają” stali klienci (zob. kontrakty niżej).
 - Węzły logistyczne (Stryków, Błonie, Łódź, Pruszków, Gliwice, Gdynia…) mają większą wagę niż wynikałoby z ludności (`HUB_FACTOR`).
@@ -38,20 +38,40 @@ na giełdzie ─(biorę)─▶ przyjęte ─(przydzielam pojazd)─▶ zaplanowa
 
 - **Przyjęte**: zlecenie gracza. Pojazd przydziela, kiedy chce.
 - **Kolejka zadań pojazdu**: zlecenie można przydzielić pojazdowi, który jeszcze jedzie. Dojazd do A liczy się od miejsca i czasu zakończenia jego ostatniego zadania.
-- **Spóźnienie nie kasuje zlecenia.** Gdy minie okno załadunku, zlecenie jest „spóźnione”, ale dalej jest gracza i dalej da się je wykonać (spóźnione). Spóźniony rozładunek też tylko oznaczamy. Kary dojdą z pieniędzmi.
+- **Spóźnienie nie kasuje zlecenia.** Gdy minie okno załadunku, zlecenie jest „spóźnione”, ale dalej jest gracza i dalej da się je wykonać (spóźnione). Kara za spóźniony rozładunek: zob. „Pieniądze”.
 - **Rezygnacja**:
   - za darmo do `max(przyjęcie + 15 min, początek okna załadunku − 2 h)`; zlecenie wraca na giełdę, jeśli jeszcze nie minął jego czas życia (to jest „oddanie pomyłki”),
-  - później: z **dużą karą** (naliczoną, gdy dojdą pieniądze), tak żeby się nie opłacało; zlecenie przepada,
+  - później: z **dużą karą** (zob. „Pieniądze”), tak żeby się nie opłacało; zlecenie przepada,
   - niemożliwa po załadunku.
 - **Cofnięcie przydziału** (bez rezygnacji): zlecenie wraca do „przyjęte”. Razem z nim zdejmowane są zadania zaplanowane po nim w kolejce tego pojazdu. Pojazd w drodze do A zatrzymuje się tam, gdzie jest.
 
 ## Interfejs
 
 - Dolny panel na mapie z zakładkami: **Giełda**, **Moje zlecenia**, **Flota**. Rozwijany (zwinięty / połowa / pełny ekran).
-- Tabela giełdy: sortowanie po kolumnach, filtry (zabudowa, „pasuje do mojej floty”, zasięg, odległość A od bazy albo od najbliższego pojazdu). Pokazuje najwyżej 200 wierszy.
-- Wyszukiwanie miasta (bez polskich znaków, np. „lodz”): najpierw zlecenia z tą miejscowością, pod belką oferty z okolicy do 100 km, od najbliższych.
+- Tabela giełdy: sortowanie po kolumnach, filtry (zabudowa, „pasuje do mojej floty”, zasięg, odległość A od bazy albo od najbliższego pojazdu, masa od–do, palety do; szybki wybór „pod pojazd” ustawia zabudowę, masę i palety wg ładowności typu pojazdu; „Wyczyść”). Pokazuje najwyżej 200 wierszy.
+- Wyszukiwanie miasta (bez polskich znaków, np. „lodz”): pasuje początek nazwy albo jej członu („kozle” → Kędzierzyn-Koźle), nie środek słowa (Kłodzko ≠ Łódź). Wybór: w A lub B / tylko załadunek / tylko rozładunek. Najpierw zlecenia z tą miejscowością, pod belką oferty z okolicy do 100 km (wg A, B albo bliższego z nich), od najbliższych.
+- Miejscowości w wierszach giełdy są klikalne: wpisują się do wyszukiwarki (szybki podgląd ofert z okolic tamtej miejscowości). Kliknięcie w rozładunku (B) ustawia też „tylko załadunek (A)”: szukamy kolejnego kursu tam, gdzie pojazd skończy.
+- **Koszyk** (ustalenia 2026-12-06): przycisk „+” przy ofercie (w tabeli i w szczegółach) odkłada ją do planowania. To funkcja programu, nic nie bierze z giełdy. Zakładka „Koszyk”: wybór pojazdu, kolejność (↑↓, „Ułóż wg załadunku”), szacunkowy plan dnia (pusty dojazd, czekanie na okno, godziny załadunku i rozładunku, spóźnienia, stawka, paliwo, wynik; podsumowanie: koniec planu, km puste / z ładunkiem, łączny wynik). Szacunek z linii prostej (`sim/chain.ts`), bez serwera tras. „Weź wszystkie” bierze oferty, które są jeszcze na giełdzie; wzięte znikają z koszyka. Koszyk jest w zapisie gry.
+- Później: przydział całego koszyka do pojazdu jednym kliknięciem (kolejka zadań).
 - Mapa nie pokazuje całej giełdy, tylko wybrane zlecenie, zlecenia gracza i flotę.
 - Prawy panel: szczegóły zaznaczonego zlecenia lub pojazdu, branie zlecenia, przydział pojazdu, rezygnacja.
+
+## Pieniądze (ustalenia 2026-12-06)
+
+W kodzie: `src/sim/money.ts`. Kwoty orientacyjne, do przeliczenia później.
+
+- **Saldo startowe 10 000 zł.** Ujemne saldo dozwolone (ostrzeżenie), bez bankructwa.
+- **Stawka** jest w ofercie i zależy od ładunku, nie od pojazdu gracza:
+  - **opłata za kurs + km × stawka** (km kursu A→B): ładunek „busowy” (do 1,2 t i 10 palet) 150 zł + 2,20 zł/km, „solówkowy” (do 8 t i 18 palet) 250 zł + 3,50 zł/km, pełny 400 zł + 5 zł/km; cysterna, silos i laweta zawsze jako pełny. Krótkie kursy są droższe za km (np. zestaw 125 km ≈ 1025 zł), długie zbliżają się do 5–6 zł/km, co odpowiada orientacyjnym stawkom rynkowym w kraju (5–6,5 zł/km). Pierwsza wersja (sama stawka za km z minimum) dawała nierealnie niskie kwoty na krótkich trasach,
+  - przy krótkich kursach giełda pokazuje „za kurs” zamiast zł/km,
+  - dopłata za zabudowę: chłodnia +20%, cysterna i silos +25%, laweta +40% (wg najtańszej dopuszczalnej zabudowy),
+  - szum ±15%; lepsze stawki krócej wiszą na giełdzie.
+- **Dojazd do A jest niepłatny.** Zapłata wpływa od razu po rozładunku.
+- **Paliwo:** km × spalanie × 6,20 zł/l, za każdą jazdę (dojazd, kurs, powrót, jazda po naczepę), naliczane na koniec zadania; przerwana jazda: za przejechaną część. Ciągnik: 25 l solo, 30 l z naczepą.
+- **Koszty stałe** (leasing, ubezpieczenie) za dobę, naliczane o północy (pierwsza doba proporcjonalnie): bus 80 zł, solówka 200 zł, ciągnik 300 zł, naczepa 60 zł. Flota startowa: 1920 zł/dobę.
+- **Kary:** rezygnacja po darmowym terminie 50% stawki (co najmniej 500 zł); spóźniony rozładunek 10% + 5% za każdą rozpoczętą godzinę, najwyżej 50%. Spóźniony załadunek sam w sobie bez kary.
+- Myto (e-TOLL) na razie pominięte.
+- **Interfejs:** saldo w górnym pasku; stawka i zł/km na giełdzie; przy przydziale szacowany wynik kursu (stawka − paliwo), w planie dokładny; zakładka **Finanse** (podsumowanie dnia, lista operacji).
 
 ## Pomysły na później
 

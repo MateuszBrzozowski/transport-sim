@@ -11,13 +11,16 @@ import {
   routeFor,
   samePlace,
   estDriveMs,
+  estRoadM,
   swapOptions,
   trailerModel,
   vehicleModel,
 } from '../sim/vehicles'
 import { useGame, useGameNow } from '../store/game'
+import { BasketToggle } from './Basket'
 import { LateBadges, StageBadge, bodiesText, capText, cargoText, trailerCapText, trailerStatus, unitText } from './common'
-import { fmtDateTime, fmtDuration, fmtKm, fmtTime, fmtWhen, fmtWindow } from './format'
+import { fmtDateTime, fmtDuration, fmtKm, fmtMoney, fmtRate, fmtTime, fmtWhen, fmtWindow } from './format'
+import { cancelPenalty, fuelFor, fuelL100, isFlatPrice, jobFuel, jobLatePenalty } from '../sim/money'
 
 export function Sidebar() {
   const selection = useGame((s) => s.selection)
@@ -40,6 +43,13 @@ function OfferInfo({ o, now }: { o: Offer; now: number }) {
   const aToB = plan?.orderId === o.id ? plan.aToB : null
   return (
     <dl>
+      <dt>Stawka</dt>
+      <dd>
+        <strong>{fmtMoney(o.price)}</strong>{' '}
+        <span className="muted">
+          ({isFlatPrice(o) ? 'minimalna za kurs' : `≈ ${fmtRate(o.price / o.estKm)}`}, dojazd do A niepłatny)
+        </span>
+      </dd>
       <dt>Towar</dt>
       <dd>{cargoText(o)}</dd>
       <dt>Zabudowa</dt>
@@ -93,6 +103,7 @@ function OfferDetails({ id }: { id: string }) {
         <button className="primary" disabled={!onMarket} onClick={() => take(offer.id)}>
           Weź zlecenie
         </button>
+        <BasketToggle id={offer.id} label />
       </div>
     </section>
   )
@@ -125,7 +136,13 @@ function OrderDetails({ id }: { id: string }) {
           <PhaseList phases={found.job.phases} now={now} />
         </>
       )}
-      {order.status === 'done' && <p className="muted">Dostarczone {order.doneAt && fmtDateTime(order.doneAt)}.</p>}
+      {order.status === 'done' && (
+        <p className="muted">
+          Dostarczone {order.doneAt && fmtDateTime(order.doneAt)}. Zapłata {fmtMoney(order.paid ?? order.price)}
+          {order.penaltyZl ? `, kara za spóźnienie ${fmtMoney(-order.penaltyZl)}` : ''}.
+        </p>
+      )}
+      {order.status === 'cancelled' && order.penaltyZl && <p className="error">Kara za rezygnację: {fmtMoney(-order.penaltyZl)}.</p>}
       <OrderActions order={order} now={now} />
     </section>
   )
@@ -142,7 +159,7 @@ function OrderActions({ order, now }: { order: Order; now: number }) {
   const onCancel = () => {
     const msg = terms.free
       ? 'Zrezygnować ze zlecenia? Wróci na giełdę, bez kosztów.'
-      : 'Termin darmowej rezygnacji minął. Rezygnacja oznacza dużą karę. Na pewno?'
+      : `Termin darmowej rezygnacji minął. Kara: ${fmtMoney(cancelPenalty(order.price))}. Na pewno?`
     if (confirm(msg)) cancel(order.id)
   }
   return (
@@ -162,7 +179,9 @@ function OrderActions({ order, now }: { order: Order; now: number }) {
         </button>
       </div>
       <p className="muted">
-        {terms.free ? `Rezygnacja bez kosztów do ${fmtWhen(order.freeCancelUntil, now)}.` : 'Darmowa rezygnacja minęła: tylko z karą.'}
+        {terms.free
+          ? `Rezygnacja bez kosztów do ${fmtWhen(order.freeCancelUntil, now)}.`
+          : `Darmowa rezygnacja minęła: kara ${fmtMoney(cancelPenalty(order.price))}.`}
       </p>
     </>
   )
@@ -182,6 +201,10 @@ function Assign({ order, now }: { order: Order; now: number }) {
     .map((opt) => ({ ...opt, v: vehicles.find((x) => x.id === opt.vehicleId)!, t: trailers.find((x) => x.id === opt.trailerId) ?? null }))
     .sort((x, y) => x.estArrival - y.estArrival)
   const fits = options.filter((o) => !o.problem)
+  // Szacunek paliwa przed wyznaczeniem tras: dojazd w linii prostej × 1,2, trasa A→B z OSRM albo szacunkowa.
+  const abM = aToB?.status === 'ready' ? aToB.value.distanceM : order.estKm * 1000
+  const estFuel = (v: Vehicle, from: { pos: [number, number]; trailerId: string | null }) =>
+    fuelFor(v, !!from.trailerId, estRoadM(from.pos, order.from.pos) + abM).cost
   const misfits = options.filter((o) => o.problem)
   const swaps = swapOptions(order, vehicles, trailers)
   const planned = vehicles.find((x) => x.id === plan?.vehicleId)
@@ -198,6 +221,9 @@ function Assign({ order, now }: { order: Order; now: number }) {
     preview = { phases, job: { kind: 'order', orderId: order.id, phases, endPlaceName: order.to.name } }
   }
   const late = preview ? planLateness(order, preview.job) : null
+  // Ciągnik jedzie z naczepą, którą będzie miał po kolejce.
+  const fuel = preview && planned ? jobFuel({ ...planned, trailerId: queueEnd(planned, now).trailerId }, preview.job) : null
+  const latePenalty = preview ? jobLatePenalty(order, preview.job) : 0
 
   return (
     <>
@@ -226,6 +252,9 @@ function Assign({ order, now }: { order: Order; now: number }) {
               <span className={estArrival > order.loadTo ? 'error' : ''}>
                 ≈ na załadunku {fmtWhen(estArrival, now)}
                 {estArrival > order.loadTo && ' (po oknie)'}
+              </span>
+              <span className="estimate">
+                ≈ wynik {fmtMoney(order.price - estFuel(v, from))} (paliwo ≈ {fmtMoney(estFuel(v, from))})
               </span>
             </button>
           </li>
@@ -262,6 +291,33 @@ function Assign({ order, now }: { order: Order; now: number }) {
         <>
           <h3>Plan</h3>
           <PhaseList phases={preview.phases} now={now} preview />
+          {fuel && (
+            <dl>
+              <dt>Stawka</dt>
+              <dd>{fmtMoney(order.price)}</dd>
+              <dt>Paliwo</dt>
+              <dd>
+                {fmtMoney(-fuel.cost)}{' '}
+                <span className="muted">
+                  ({fmtKm(toA!.status === 'ready' ? toA!.value.distanceM : 0)} dojazdu + {fmtKm(aToB!.status === 'ready' ? aToB!.value.distanceM : 0)}{' '}
+                  kursu = {Math.round(fuel.km)} km, {Math.round(fuel.litres)} l)
+                </span>
+              </dd>
+              {latePenalty > 0 && (
+                <>
+                  <dt>Kara</dt>
+                  <dd className="error">{fmtMoney(-latePenalty)} (spóźniony rozładunek)</dd>
+                </>
+              )}
+              <dt>Wynik kursu</dt>
+              <dd>
+                <strong className={order.price - fuel.cost - latePenalty < 0 ? 'money-minus' : 'money-plus'}>
+                  {fmtMoney(order.price - fuel.cost - latePenalty)}
+                </strong>{' '}
+                <span className="muted">bez kosztów stałych</span>
+              </dd>
+            </dl>
+          )}
           {late.load && <p className="error">Pojazd nie zdąży na okno załadunku: zlecenie będzie spóźnione.</p>}
           {!late.load && late.delivery && <p className="error">Rozładunek po terminie.</p>}
           <div className="actions">
@@ -298,6 +354,7 @@ function CoupleRow({ v, t, title }: { v: Vehicle; t: Trailer; title: ReactNode }
   const here = samePlace(v.pos, t.pos)
   const old = trailers.find((x) => x.id === v.trailerId)
   const where = t.atBase ? 'w bazie' : `okolice: ${t.locName}`
+  const fuel = here ? null : fuelFor(v, !!v.trailerId, estRoadM(v.pos, t.pos))
   return (
     <li>
       <button className="row" disabled={loading} onClick={() => run(() => fetchTrailer(v.id, t.id))}>
@@ -305,7 +362,7 @@ function CoupleRow({ v, t, title }: { v: Vehicle; t: Trailer; title: ReactNode }
         <span>
           {here
             ? `podepnie od ręki (${where})`
-            : `dojedzie po nią (${where}), ≈ ${fmtDuration(estDriveMs(v, v.pos, t.pos) / 1000)}`}
+            : `dojedzie po nią (${where}), ≈ ${fmtDuration(estDriveMs(v, v.pos, t.pos) / 1000)}, paliwo ≈ ${fmtMoney(fuel!.cost)}`}
           {old && ` · zostawi ${old.name} ${here ? 'tutaj' : 'na jej miejscu'}`}
         </span>
         {loading && <span>Wyznaczam trasę…</span>}
@@ -394,7 +451,7 @@ function VehicleDetails({ id }: { id: string }) {
         )}
         <br />
         <span className="muted">
-          {capText(v, trailer)} · spalanie {model.fuelL100} l/100 km{model.cls === 'tractor' && ' (solo)'}
+          {capText(v, trailer)} · spalanie {fuelL100(v, !!trailer)} l/100 km{model.cls === 'tractor' && (trailer ? ' (z naczepą)' : ' (solo)')}
         </span>
       </p>
       <p className={`status status-${view.mode}`}>{view.label}</p>
@@ -436,8 +493,11 @@ function VehicleDetails({ id }: { id: string }) {
 
 function ReturnToBase({ v, now }: { v: Vehicle; now: number }) {
   const returnToBase = useGame((s) => s.returnToBase)
+  const base = useGame((s) => s.base)
   const [state, setState] = useState<'idle' | 'loading' | string>('idle')
-  if (queueEnd(v, now).atBase) return null
+  const end = queueEnd(v, now)
+  if (end.atBase) return null
+  const fuel = fuelFor(v, !!end.trailerId, estRoadM(end.pos, base.pos))
   return (
     <>
       <div className="actions">
@@ -456,6 +516,10 @@ function ReturnToBase({ v, now }: { v: Vehicle; now: number }) {
           {state === 'loading' ? 'Wyznaczam trasę…' : v.jobs.length ? 'Po kolejce wróć do bazy' : 'Wróć do bazy'}
         </button>
       </div>
+      <p className="muted">
+        Powrót do bazy{v.jobs.length ? ` (po kolejce, z: ${end.locName})` : ''}: ≈ {Math.round(fuel.km)} km, paliwo ≈{' '}
+        {fmtMoney(fuel.cost)}. Naliczane po dojeździe.
+      </p>
       {state !== 'idle' && state !== 'loading' && <p className="error">Nie udało się: {state}</p>}
     </>
   )

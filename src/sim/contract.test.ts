@@ -19,6 +19,7 @@ const offer: Offer = {
   bodies: ['tarp'],
   weightKg: 1000,
   pallets: 4,
+  price: 1000,
   loadS: 1800,
   unloadS: 1800,
   loadFrom: T0 + 5 * H,

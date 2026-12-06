@@ -41,6 +41,15 @@ export const normalizeName = (s: string) =>
     .trim()
 
 /** Miejscowość pasująca do wpisanego tekstu: najpierw dokładnie, potem po początku nazwy (największa). */
+/**
+ * Czy nazwa miejscowości pasuje do wpisanego tekstu (już znormalizowanego): od początku nazwy
+ * albo od początku któregoś członu („kozle” → Kędzierzyn-Koźle). Nie w środku słowa: „lodz” ≠ Kłodzko.
+ */
+export function nameMatches(name: string, q: string): boolean {
+  const n = normalizeName(name)
+  return n.startsWith(q) || n.split(/[\s-]+/).some((w) => w.startsWith(q))
+}
+
 export function findTown(query: string): Town | null {
   const q = normalizeName(query)
   if (q.length < 2) return null

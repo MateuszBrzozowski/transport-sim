@@ -1,6 +1,7 @@
 import { TOWNS, type Town } from '../data/places'
 import { CARGO_TYPES } from './cargo'
 import { haversineM } from './geo'
+import { offerPrice } from './money'
 import { hashSeed, mulberry32, poisson, weightedPick } from './rng'
 import type { LngLat, Offer, Reach, Stop } from './types'
 
@@ -131,10 +132,15 @@ export function makeOffer(id: string, no: number, publishedAt: number, rand: () 
   const driveH = estKm / 55 + (loadS + unloadS) / 3600
   const deliverBy = ceilHour(loadTo + (driveH + pick([1, 2, 4, 6, 12], rand)) * H)
 
+  // Stawka ±15% wokół rynkowej; lepsze oferty szybciej „bierze ktoś inny”.
+  const noise = rand() * 2 - 1
+  const price = offerPrice({ weightKg, pallets, bodies: cargo.bodies, estKm }, noise)
+  const lifeFactor = 1 - noise * 0.4
+
   // Większość ofert schodzi z rynku szybko, nieliczne wiszą długo. Oferta z odległym
   // załadunkiem może wisieć dłużej (np. wystawiona wieczorem na rano wisi całą noc).
   const lastMoment = Math.min(publishedAt + MAX_LIFE_MS, loadTo - 30 * 60_000)
-  const lifeMs = 20 * 60_000 + rand() ** 2 * Math.max(0, lastMoment - publishedAt - 20 * 60_000)
+  const lifeMs = 20 * 60_000 + rand() ** 2 * lifeFactor * Math.max(0, lastMoment - publishedAt - 20 * 60_000)
   const expiresAt = Math.min(publishedAt + lifeMs, lastMoment)
 
   return {
@@ -148,6 +154,7 @@ export function makeOffer(id: string, no: number, publishedAt: number, rand: () 
     bodies: cargo.bodies,
     weightKg,
     pallets,
+    price,
     loadS,
     unloadS,
     loadFrom,

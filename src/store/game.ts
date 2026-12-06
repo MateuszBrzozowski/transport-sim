@@ -6,7 +6,16 @@ import { DEFAULT_BASE, nearestTown } from '../data/places'
 import { fetchRoute } from '../routing/osrm'
 import { type ClockState, gameTime, realtimeClock, withSpeed } from '../sim/clock'
 import { acceptOffer, cancelTerms, findJob, planLateness } from '../sim/contract'
-import { buildPhases, cutQueue, isLoaded, jobEndsAt, jobEndsAtBase, phaseEndPos, queueEnd } from '../sim/job'
+import { buildPhases, cutQueue, isLoaded, jobEndsAt, jobEndsAtBase, jobStartsAt, phaseEndPos, queueEnd } from '../sim/job'
+import {
+  type LedgerEntry,
+  START_BALANCE,
+  cancelPenalty,
+  fixedCharges,
+  fleetDailyCost,
+  jobFuel,
+  jobLatePenalty,
+} from '../sim/money'
 import { isOnMarket, offerById } from '../sim/market'
 import type { GameEvent, Job, LngLat, Offer, Order, Place, Route, Trailer, Vehicle } from '../sim/types'
 import { capacityOf, cannotCarry, coupleTrailer, isIdleTractor, isTrailerFree, routeFor, samePlace, swapTrailer } from '../sim/vehicles'
@@ -56,6 +65,16 @@ interface GameState {
   /** Zlecenia wzięte przez gracza. */
   orders: Order[]
   events: GameEvent[]
+  /** Stan konta w zł (może być ujemny). */
+  balance: number
+  /** Operacje na koncie, najnowsze na początku. */
+  ledger: LedgerEntry[]
+  /** Do kiedy naliczono koszty stałe (naliczamy o północy). */
+  fixedPaidUntil: number
+  /** Koszyk na giełdzie: id ofert odłożonych do planowania (nic nie jest jeszcze wzięte). */
+  basket: string[]
+  /** Pojazd, pod który planujemy koszyk. */
+  basketVehicleId: string | null
   // Tylko w pamięci (stan interfejsu)
   selection: Selection
   plan: Plan | null
@@ -69,6 +88,15 @@ interface GameState {
   clearSelection(): void
   /** Bierze ofertę z giełdy: staje się zleceniem gracza. */
   takeOffer(id: string): void
+  toggleBasket(id: string): void
+  /** Przesuwa ofertę w koszyku o `delta` miejsc. */
+  moveInBasket(id: string, delta: number): void
+  /** Układa koszyk wg początku okna załadunku. */
+  sortBasket(): void
+  clearBasket(): void
+  setBasketVehicle(id: string | null): void
+  /** Bierze wszystkie oferty z koszyka, które są jeszcze na giełdzie; wzięte znikają z koszyka. */
+  takeBasket(): number
   planVehicle(vehicleId: string): void
   confirmPlan(): void
   /** Cofa przydział pojazdu; zlecenie wraca do „przyjęte”. */
@@ -91,6 +119,7 @@ interface GameState {
 let noticeSeq = 0
 
 const MAX_EVENTS = 60
+const MAX_LEDGER = 500
 const KEEP_CLOSED_ORDERS = 30
 
 /** Trasy A→B, żeby nie pytać serwera ponownie przy każdym kliknięciu. */
@@ -118,6 +147,11 @@ function initialState(now: number) {
     trailers,
     orders: [] as Order[],
     events: [] as GameEvent[],
+    balance: START_BALANCE,
+    ledger: [] as LedgerEntry[],
+    fixedPaidUntil: now,
+    basket: [] as string[],
+    basketVehicleId: null as string | null,
     selection: null as Selection,
     plan: null as Plan | null,
     notices: [] as Notice[],
@@ -131,6 +165,25 @@ export const useGame = create<GameState>()(
         [...added.sort((a, b) => b.at - a.at), ...events].slice(0, MAX_EVENTS)
       const log = (event: GameEvent) => set({ events: pushEvents(get().events, event) })
       const notify = (text: string, tone: Notice['tone'], target: Selection): Notice => ({ id: ++noticeSeq, text, tone, target })
+
+      /** Nowy stan konta po operacjach; ostrzeżenie, gdy saldo spada poniżej zera. */
+      const booked = (entries: LedgerEntry[]) => {
+        const { balance, ledger, notices } = get()
+        const next = balance + entries.reduce((sum, e) => sum + e.amount, 0)
+        const warn = balance >= 0 && next < 0 ? [notify('Saldo spadło poniżej zera', 'warn', null)] : []
+        return {
+          balance: next,
+          ledger: [...entries.sort((a, b) => b.at - a.at), ...ledger].slice(0, MAX_LEDGER),
+          notices: [...notices, ...warn].slice(-5),
+        }
+      }
+      const book = (...entries: LedgerEntry[]) => entries.length && set(booked(entries))
+      const fuelEntry = (v: Vehicle, job: Job, at: number, until = Infinity): LedgerEntry | null => {
+        const fuel = jobFuel(v, job, until)
+        if (fuel.cost <= 0) return null
+        const what = job.kind === 'order' ? 'kurs' : job.kind === 'trailer' ? 'jazda po naczepę' : 'powrót do bazy'
+        return { at, amount: -fuel.cost, kind: 'fuel', text: `${v.name}: ${what}, ${Math.round(fuel.km)} km, ${Math.round(fuel.litres)} l` }
+      }
 
       const samePlan = (orderId: string, vehicleId: string) => {
         const p = get().plan
@@ -166,6 +219,10 @@ export const useGame = create<GameState>()(
 
       /** Tnie kolejkę pojazdu od `jobIndex`; zlecenia z wyciętych zadań wracają do „przyjęte”. */
       const cutVehicleQueue = (v: Vehicle, jobIndex: number, now: number, mainOrderId: string | null) => {
+        // Przerwana jazda: paliwo za przejechaną część.
+        const started = v.jobs[jobIndex] && now >= jobStartsAt(v.jobs[jobIndex]) ? v.jobs[jobIndex] : null
+        const fuel = started && fuelEntry(v, started, now, now)
+        if (fuel) book(fuel)
         const { vehicle, releasedOrderIds } = cutQueue(v, jobIndex, now, placeName)
         const released = new Set(releasedOrderIds)
         set({
@@ -176,6 +233,17 @@ export const useGame = create<GameState>()(
         if (others.length > 0) {
           log({ at: now, warn: true, text: `${vehicle.name}: zdjęto też dalsze zlecenia z kolejki (${others.map((o) => `#${o.no}`).join(', ')})` })
         }
+      }
+
+      /** Oferta z giełdy staje się zleceniem gracza; false, gdy już jej nie ma. */
+      const take = (id: string): boolean => {
+        const { seed, orders } = get()
+        const now = nowInGame()
+        const offer = offerById(seed, id)
+        if (!offer || !isOnMarket(offer, now) || orders.some((o) => o.id === id)) return false
+        set({ orders: [...get().orders, acceptOffer(offer, now)] })
+        log({ at: now, text: `Przyjęto zlecenie #${offer.no}: ${offer.from.name} → ${offer.to.name}, ${offer.cargo}` })
+        return true
       }
 
       return {
@@ -205,15 +273,37 @@ export const useGame = create<GameState>()(
         clearSelection: () => set({ selection: null, plan: null }),
 
         takeOffer: (id) => {
-          const { seed, orders } = get()
-          const now = nowInGame()
-          const offer = offerById(seed, id)
-          if (!offer || !isOnMarket(offer, now) || orders.some((o) => o.id === id)) return
-          set({
-            orders: [...orders, acceptOffer(offer, now)],
-            selection: { kind: 'order', id },
-          })
-          log({ at: now, text: `Przyjęto zlecenie #${offer.no}: ${offer.from.name} → ${offer.to.name}, ${offer.cargo}` })
+          if (take(id)) set({ selection: { kind: 'order', id } })
+        },
+
+        toggleBasket: (id) => {
+          const { basket } = get()
+          set({ basket: basket.includes(id) ? basket.filter((x) => x !== id) : [...basket, id] })
+        },
+
+        moveInBasket: (id, delta) => {
+          const basket = [...get().basket]
+          const i = basket.indexOf(id)
+          const j = i + delta
+          if (i < 0 || j < 0 || j >= basket.length) return
+          ;[basket[i], basket[j]] = [basket[j], basket[i]]
+          set({ basket })
+        },
+
+        sortBasket: () => {
+          const { seed, basket } = get()
+          const at = (id: string) => offerById(seed, id)?.loadFrom ?? Infinity
+          set({ basket: [...basket].sort((a, b) => at(a) - at(b)) })
+        },
+
+        clearBasket: () => set({ basket: [] }),
+
+        setBasketVehicle: (id) => set({ basketVehicleId: id }),
+
+        takeBasket: () => {
+          const taken = get().basket.filter((id) => take(id))
+          set({ basket: get().basket.filter((id) => !taken.includes(id)) })
+          return taken.length
         },
 
         planVehicle: async (vehicleId) => {
@@ -300,12 +390,14 @@ export const useGame = create<GameState>()(
             set({ orders: get().orders.filter((o) => o.id !== orderId) })
             log({ at: now, text: `Rezygnacja ze zlecenia #${order.no} (bez kosztów), wraca na giełdę` })
           } else {
+            const penalty = cancelPenalty(order.price)
             set({
               orders: get().orders.map((o) =>
-                o.id === orderId ? { ...o, status: 'cancelled', vehicleId: null, penalty: true, doneAt: now } : o,
+                o.id === orderId ? { ...o, status: 'cancelled', vehicleId: null, penalty: true, penaltyZl: penalty, doneAt: now } : o,
               ),
             })
-            log({ at: now, warn: true, text: `Rezygnacja ze zlecenia #${order.no} po terminie: kara (naliczymy, gdy dojdą pieniądze)` })
+            book({ at: now, amount: -penalty, kind: 'penalty', text: `Rezygnacja ze zlecenia #${order.no} po terminie` })
+            log({ at: now, warn: true, text: `Rezygnacja ze zlecenia #${order.no} po terminie: kara ${penalty} zł` })
           }
           if (get().selection?.kind === 'order' && terms.free) set({ selection: null, plan: null })
         },
@@ -382,6 +474,7 @@ export const useGame = create<GameState>()(
         settle: (now) => {
           const { vehicles, orders } = get()
           let trailers = get().trailers
+          const entries: LedgerEntry[] = []
           const added: GameEvent[] = []
           const notices: Notice[] = []
           const finished = new Map<string, Partial<Order>>()
@@ -402,10 +495,24 @@ export const useGame = create<GameState>()(
 
               // Zadanie zakończone: pojazd staje na końcu trasy, zaczyna kolejne z kolejki.
               const rest = v.jobs.slice(1)
+              const fuel = fuelEntry(v, job, end)
+              if (fuel) entries.push(fuel)
               if (job.kind === 'order' && job.orderId) {
                 const order = orders.find((o) => o.id === job.orderId)
                 const late = order ? planLateness(order, job) : { load: false, delivery: false }
-                finished.set(job.orderId, { status: 'done', doneAt: end, lateLoad: late.load, lateDelivery: late.delivery })
+                const penalty = order ? jobLatePenalty(order, job) : 0
+                if (order) {
+                  entries.push({ at: end, amount: order.price, kind: 'income', text: `Zapłata za #${order.no} (${order.from.name} → ${order.to.name})` })
+                  if (penalty) entries.push({ at: end, amount: -penalty, kind: 'penalty', text: `Spóźniony rozładunek #${order.no}` })
+                }
+                finished.set(job.orderId, {
+                  status: 'done',
+                  doneAt: end,
+                  lateLoad: late.load,
+                  lateDelivery: late.delivery,
+                  paid: order?.price,
+                  penaltyZl: penalty || undefined,
+                })
                 const tail = rest.length ? `, jedzie do kolejnego zadania` : `, czeka (okolice: ${job.endPlaceName})`
                 const text = `${v.name}: zlecenie #${order?.no} dostarczone${late.delivery ? ' po terminie' : ''}${tail}`
                 added.push({ at: end, important: true, warn: late.delivery, text })
@@ -450,6 +557,11 @@ export const useGame = create<GameState>()(
             return { ...o, lateNotified: true }
           })
 
+          // Koszty stałe floty o północy.
+          const fixed = fixedCharges(get().fixedPaidUntil, now, fleetDailyCost(nextVehicles, trailers))
+          for (const c of fixed.charges) entries.push({ at: c.at, amount: -c.amount, kind: 'fixed', text: 'Koszty stałe floty (leasing, ubezpieczenie)' })
+          if (entries.length) changed = true
+
           if (!changed) return
           const closed = nextOrders.filter((o) => o.status === 'done' || o.status === 'cancelled')
           if (closed.length > KEEP_CLOSED_ORDERS) {
@@ -461,12 +573,16 @@ export const useGame = create<GameState>()(
             )
             nextOrders = nextOrders.filter((o) => !drop.has(o.id))
           }
+          const money = booked(entries)
           set({
             vehicles: nextVehicles,
             trailers,
             orders: nextOrders,
             events: pushEvents(get().events, ...added),
-            notices: [...get().notices, ...notices].slice(-5),
+            balance: money.balance,
+            ledger: money.ledger,
+            fixedPaidUntil: fixed.paidUntil,
+            notices: [...money.notices, ...notices].slice(-5),
           })
         },
 
@@ -479,8 +595,8 @@ export const useGame = create<GameState>()(
       }
     },
     {
-      // v4: giełda, zlecenia z terminami, kolejka zadań pojazdu — starsze zapisy są pomijane.
-      name: 'transport-save-v4',
+      // v5: pieniądze (stawki w zleceniach, saldo, księga) — starsze zapisy są pomijane.
+      name: 'transport-save-v5',
       partialize: (s) => ({
         clock: s.clock,
         base: s.base,
@@ -489,6 +605,11 @@ export const useGame = create<GameState>()(
         trailers: s.trailers,
         orders: s.orders,
         events: s.events,
+        balance: s.balance,
+        ledger: s.ledger,
+        fixedPaidUntil: s.fixedPaidUntil,
+        basket: s.basket,
+        basketVehicleId: s.basketVehicleId,
       }),
     },
   ),

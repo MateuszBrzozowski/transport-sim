@@ -10,6 +10,8 @@ const DATE_TIME = new Intl.DateTimeFormat('pl-PL', {
 const TIME = new Intl.DateTimeFormat('pl-PL', { hour: '2-digit', minute: '2-digit' })
 const DATE = new Intl.DateTimeFormat('pl-PL', { day: '2-digit', month: '2-digit' })
 const TONS = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 1 })
+const MONEY = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 0 })
+const RATE = new Intl.NumberFormat('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 export const fmtDateTime = (ms: number) => DATE_TIME.format(ms)
 
@@ -48,3 +50,9 @@ export function fmtWindow(from: number, to: number, now: number): string {
 }
 
 export const fmtTons = (kg: number) => `${TONS.format(kg / 1000)} t`
+
+/** Np. „12 450 zł”, „−300 zł”; ze znakiem `+` dla wpływów, gdy `sign`. */
+export const fmtMoney = (zl: number, sign = false) => `${sign && zl > 0 ? '+' : zl < 0 ? '−' : ''}${MONEY.format(Math.abs(zl))} zł`
+
+/** Np. „4,85 zł/km”. */
+export const fmtRate = (zlPerKm: number) => `${RATE.format(zlPerKm)} zł/km`

@@ -1,0 +1,260 @@
+import { type Chain, type ChainStep, planChain } from '../sim/chain'
+import { queueEnd } from '../sim/job'
+import { isOnMarket, offerById } from '../sim/market'
+import type { Offer } from '../sim/types'
+import { vehicleModel } from '../sim/vehicles'
+import { useGame } from '../store/game'
+import { DataTable, type Column } from './DataTable'
+import { Filters, cargoText, unitText } from './common'
+import { fmtDuration, fmtMoney, fmtWhen, fmtWindow } from './format'
+
+/** Przycisk „do koszyka” przy ofercie (nic nie bierze z giełdy). */
+export function BasketToggle({ id, label }: { id: string; label?: boolean }) {
+  const inBasket = useGame((s) => s.basket.includes(id))
+  const toggle = useGame((s) => s.toggleBasket)
+  return (
+    <button
+      className={inBasket ? 'basket-btn in' : 'basket-btn'}
+      title={inBasket ? 'Usuń z koszyka' : 'Dodaj do koszyka (do planowania, nic nie bierze z giełdy)'}
+      onClick={(e) => {
+        e.stopPropagation()
+        toggle(id)
+      }}
+    >
+      {inBasket ? '✓' : '+'}
+      {label && (inBasket ? ' W koszyku' : ' Do koszyka')}
+    </button>
+  )
+}
+
+type Row = { id: string; offer: Offer | null; step: ChainStep | null; state: 'market' | 'taken' | 'gone' }
+
+/** Koszyk: oferty odłożone z giełdy i szacunkowy plan dnia jednego pojazdu. */
+export function BasketTab({ now }: { now: number }) {
+  const seed = useGame((s) => s.seed)
+  const basket = useGame((s) => s.basket)
+  const orders = useGame((s) => s.orders)
+  const vehicles = useGame((s) => s.vehicles)
+  const trailers = useGame((s) => s.trailers)
+  const vehicleId = useGame((s) => s.basketVehicleId)
+  const selection = useGame((s) => s.selection)
+  const { setBasketVehicle, moveInBasket, sortBasket, clearBasket, takeBasket, toggleBasket, selectOffer, selectOrder } = useGame.getState()
+
+  const v = vehicles.find((x) => x.id === vehicleId) ?? null
+  const offerOf = (id: string): Offer | null => orders.find((o) => o.id === id) ?? offerById(seed, id)
+  const stateOf = (id: string, o: Offer | null): Row['state'] =>
+    orders.some((x) => x.id === id) ? 'taken' : o && isOnMarket(o, now) ? 'market' : 'gone'
+
+  // Plan liczymy z ofert, które da się jeszcze wziąć (albo już wziętych), w kolejności z koszyka.
+  const live = basket.map((id) => ({ id, offer: offerOf(id) })).filter((x) => x.offer && stateOf(x.id, x.offer) !== 'gone')
+  let chain: Chain | null = null
+  if (v) {
+    const start = queueEnd(v, now)
+    const trailer = trailers.find((t) => t.id === start.trailerId) ?? null
+    chain = planChain(v, trailer, start, live.map((x) => x.offer!))
+  }
+  const stepOf = (id: string) => chain?.steps.find((s) => s.offer.id === id) ?? null
+  const rows: Row[] = basket.map((id) => {
+    const offer = offerOf(id)
+    return { id, offer, step: stepOf(id), state: stateOf(id, offer) }
+  })
+  const takeable = rows.filter((r) => r.state === 'market').length
+
+  const columns: Column<Row>[] = [
+    {
+      key: 'order',
+      label: '',
+      render: (r) => (
+        <span className="nowrap" onClick={(e) => e.stopPropagation()}>
+          <button className="mini" title="Wyżej" onClick={() => moveInBasket(r.id, -1)}>
+            ↑
+          </button>
+          <button className="mini" title="Niżej" onClick={() => moveInBasket(r.id, 1)}>
+            ↓
+          </button>
+        </span>
+      ),
+    },
+    { key: 'no', label: 'Nr', render: (r) => (r.offer ? `#${r.offer.no}` : '–') },
+    {
+      key: 'from',
+      label: 'Załadunek',
+      render: (r) =>
+        r.offer && (
+          <>
+            <strong>{r.offer.from.name}</strong>
+            <div className="sub">{fmtWindow(r.offer.loadFrom, r.offer.loadTo, now)}</div>
+          </>
+        ),
+    },
+    {
+      key: 'to',
+      label: 'Rozładunek',
+      render: (r) =>
+        r.offer && (
+          <>
+            <strong>{r.offer.to.name}</strong>
+            <div className="sub">do {fmtWhen(r.offer.deliverBy, now)}</div>
+          </>
+        ),
+    },
+    { key: 'cargo', label: 'Towar', render: (r) => r.offer && <span className="sub">{cargoText(r.offer)}</span> },
+    {
+      key: 'empty',
+      label: 'Pusty dojazd',
+      render: (r) => (r.step && !r.step.problem ? `≈ ${Math.round(r.step.emptyM / 1000)} km` : '–'),
+      align: 'right',
+    },
+    {
+      key: 'arrive',
+      label: 'Na załadunku',
+      render: (r) => {
+        const s = r.step
+        if (!s) return '–'
+        if (s.problem) return <span className="error">{s.problem}</span>
+        return (
+          <span className={s.lateLoad ? 'error' : ''}>
+            ≈ {fmtWhen(s.loadStart, now)}
+            {s.waitMs > 10 * 60_000 && <div className="sub">czeka {fmtDuration(s.waitMs / 1000)}</div>}
+            {s.lateLoad && <div className="sub">po oknie</div>}
+          </span>
+        )
+      },
+    },
+    {
+      key: 'unload',
+      label: 'Rozładunek ≈',
+      render: (r) => {
+        const s = r.step
+        if (!s || s.problem) return '–'
+        return (
+          <span className={s.lateDelivery ? 'error' : ''}>
+            {fmtWhen(s.unloadStart, now)}
+            {s.lateDelivery && <div className="sub">po terminie, kara {fmtMoney(s.penalty)}</div>}
+          </span>
+        )
+      },
+    },
+    { key: 'price', label: 'Stawka', render: (r) => (r.offer ? fmtMoney(r.offer.price) : '–'), align: 'right' },
+    {
+      key: 'fuel',
+      label: 'Paliwo',
+      render: (r) => (r.step && !r.step.problem ? <span className="sub">{fmtMoney(-r.step.fuel.cost)}</span> : '–'),
+      align: 'right',
+    },
+    {
+      key: 'profit',
+      label: 'Wynik',
+      render: (r) =>
+        r.step && !r.step.problem ? (
+          <strong className={r.step.profit < 0 ? 'money-minus' : 'money-plus'}>{fmtMoney(r.step.profit)}</strong>
+        ) : (
+          '–'
+        ),
+      align: 'right',
+    },
+    {
+      key: 'state',
+      label: 'Giełda',
+      render: (r) =>
+        r.state === 'taken' ? (
+          <span className="badge stage-done">wzięte</span>
+        ) : r.state === 'gone' ? (
+          <span className="badge warn">zniknęła</span>
+        ) : (
+          <span className={r.offer!.expiresAt - now < 15 * 60_000 ? 'error' : 'sub'}>
+            jeszcze {fmtDuration((r.offer!.expiresAt - now) / 1000)}
+          </span>
+        ),
+    },
+    {
+      key: 'remove',
+      label: '',
+      render: (r) => (
+        <button
+          className="mini"
+          title="Usuń z koszyka"
+          onClick={(e) => {
+            e.stopPropagation()
+            toggleBasket(r.id)
+          }}
+        >
+          ✕
+        </button>
+      ),
+    },
+  ]
+
+  return (
+    <>
+      <Filters>
+        <label>
+          Plan dla{' '}
+          <select value={vehicleId ?? ''} onChange={(e) => setBasketVehicle(e.target.value || null)}>
+            <option value="">wybierz pojazd…</option>
+            {vehicles.map((x) => {
+              const end = queueEnd(x, now)
+              return (
+                <option key={x.id} value={x.id}>
+                  {x.name}: {unitText(x, trailers)} · {x.jobs.length ? `wolny od ${fmtWhen(end.at, now)}, ${end.locName}` : 'wolny teraz'}
+                </option>
+              )
+            })}
+          </select>
+        </label>
+        <button onClick={sortBasket} disabled={basket.length < 2}>
+          Ułóż wg załadunku
+        </button>
+        <button className="ghost" onClick={clearBasket} disabled={!basket.length}>
+          Wyczyść
+        </button>
+        <button
+          className="primary"
+          disabled={!takeable}
+          onClick={() => confirm(`Wziąć z giełdy ${takeable} zleceń z koszyka?`) && takeBasket()}
+          title="Bierze zlecenia z giełdy; pojazd przydzielasz potem w „Moje zlecenia”"
+        >
+          Weź wszystkie ({takeable})
+        </button>
+      </Filters>
+      {v && chain && live.length > 0 && <Summary chain={chain} now={now} start={queueEnd(v, now)} vehicleName={`${v.name}: ${vehicleModel(v).name}`} />}
+      {!v && basket.length > 0 && <p className="hint pad">Wybierz pojazd, żeby zobaczyć, czy zdąży z tymi kursami.</p>}
+      <DataTable
+        rows={rows}
+        columns={columns}
+        rowKey={(r) => r.id}
+        selectedKey={selection?.kind === 'offer' || selection?.kind === 'order' ? selection.id : null}
+        onRowClick={(r) => (r.state === 'taken' ? selectOrder(r.id) : selectOffer(r.id))}
+        rowClass={(r) => (r.state === 'gone' ? 'closed' : '')}
+        empty="Koszyk jest pusty. Na giełdzie dodaj oferty przyciskiem „+”, żeby zaplanować dzień pojazdu."
+      />
+    </>
+  )
+}
+
+function Summary({ chain, now, start, vehicleName }: { chain: Chain; now: number; start: ReturnType<typeof queueEnd>; vehicleName: string }) {
+  const t = chain.totals
+  const tile = (label: string, value: string, className = '') => (
+    <div>
+      <span>{label}</span>
+      <strong className={className}>{value}</strong>
+    </div>
+  )
+  return (
+    <div className="fin-summary">
+      {tile('Start', `${start.at <= now ? 'teraz' : fmtWhen(start.at, now)}, ${start.atBase ? 'baza' : start.locName}`)}
+      {tile('Koniec ≈', `${fmtWhen(chain.end.at, now)}, ${chain.end.place}`)}
+      {tile('Czas', fmtDuration((chain.end.at - Math.max(start.at, now)) / 1000))}
+      {tile('Km puste / z ładunkiem', `${Math.round(t.emptyKm)} / ${Math.round(t.loadedKm)}`)}
+      {tile('Stawki', fmtMoney(t.price))}
+      {tile('Paliwo', fmtMoney(-t.fuel), 'money-minus')}
+      {t.penalty > 0 && tile('Kary', fmtMoney(-t.penalty), 'money-minus')}
+      {tile('Wynik', fmtMoney(t.profit), t.profit < 0 ? 'money-minus' : 'money-plus')}
+      {tile('Spóźnione', t.late ? `${t.late}` : 'brak', t.late ? 'money-minus' : '')}
+      <div>
+        <span>{vehicleName}</span>
+        <span>szacunek z linii prostej, bez kosztów stałych</span>
+      </div>
+    </div>
+  )
+}

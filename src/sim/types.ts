@@ -91,6 +91,8 @@ export interface Offer {
   weightKg: number
   /** Palety EUR; 0 = towar nie na paletach. */
   pallets: number
+  /** Stawka za kurs w zł (płatna po rozładunku). */
+  price: number
   loadS: number
   unloadS: number
   /** Okno załadunku. */
@@ -118,8 +120,11 @@ export interface Order extends Offer {
   doneAt?: number
   lateLoad?: boolean
   lateDelivery?: boolean
-  /** Anulowane po terminie darmowej rezygnacji (kara, gdy dojdą pieniądze). */
+  /** Anulowane po terminie darmowej rezygnacji. */
   penalty?: boolean
+  /** Rozliczenie: zapłata za kurs (stawka) i kary (zł, dodatnie). */
+  paid?: number
+  penaltyZl?: number
 }
 
 export interface GameEvent {

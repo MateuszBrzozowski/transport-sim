@@ -195,9 +195,14 @@ const EST_KMH = 90
 /** Drogi są dłuższe niż linia prosta. */
 const ROAD_FACTOR = 1.2
 
+/** Szacowana długość drogi między punktami (m): linia prosta × współczynnik, bez pytania serwera. */
+export const estRoadM = (a: LngLat, b: LngLat) => haversineM(a, b) * ROAD_FACTOR
+
 /** Szacowany czas jazdy pojazdu między punktami (ms), bez pytania serwera o trasę. */
-export const estDriveMs = (v: Vehicle, a: LngLat, b: LngLat) =>
-  ((haversineM(a, b) / 1000) * ROAD_FACTOR / EST_KMH) * SPEED_FACTOR[vehicleModel(v).cls] * 3_600_000
+export const estDriveMs = (v: Vehicle, a: LngLat, b: LngLat) => estDriveMsFor(v, estRoadM(a, b))
+
+/** Szacowany czas jazdy pojazdu po drodze długości `meters` (ms). */
+export const estDriveMsFor = (v: Vehicle, meters: number) => (meters / 1000 / EST_KMH) * SPEED_FACTOR[vehicleModel(v).cls] * 3_600_000
 
 /** Wszystkie pojazdy dla zlecenia, także zajęte (zlecenie trafi wtedy do ich kolejki). */
 export function dispatchOptions(

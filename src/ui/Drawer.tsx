@@ -1,18 +1,20 @@
 import { useState } from 'react'
-import { findTown, normalizeName } from '../data/places'
+import { findTown, nameMatches, normalizeName } from '../data/places'
 import { cancelTerms, lateness, orderStage } from '../sim/contract'
 import { haversineM } from '../sim/geo'
 import { queueEnd, vehicleView } from '../sim/job'
 import { REACH_NAMES } from '../sim/market'
 import type { Body, Capacity } from '../sim/vehicles'
-import { BODY_NAMES, trailerModel, vehicleModel } from '../sim/vehicles'
+import { LEDGER_NAMES, type LedgerEntry, fleetDailyCost, isFlatPrice, ledgerSums } from '../sim/money'
+import { BODY_NAMES, TRAILER_MODELS, VEHICLE_MODELS, trailerModel, vehicleModel } from '../sim/vehicles'
 import type { LngLat, Offer, Order, Reach, Trailer, Vehicle } from '../sim/types'
 import { useGame, useGameNow } from '../store/game'
 import { DataTable, type Column } from './DataTable'
-import { LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, trailerCapText, trailerStatus, useMarket } from './common'
-import { fmtDuration, fmtTons, fmtWhen, fmtWindow } from './format'
+import { Filters, LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, trailerCapText, trailerStatus, useMarket } from './common'
+import { BasketTab, BasketToggle } from './Basket'
+import { fmtDuration, fmtMoney, fmtRate, fmtTons, fmtWhen, fmtWindow } from './format'
 
-type Tab = 'market' | 'orders' | 'fleet'
+type Tab = 'market' | 'basket' | 'orders' | 'fleet' | 'finance'
 type Size = 'min' | 'mid' | 'max'
 
 /** Dolny panel na mapie: giełda, moje zlecenia, flota. */
@@ -22,6 +24,7 @@ export function Drawer() {
   const { offers, now } = useMarket()
   const orders = useGame((s) => s.orders)
   const open = orders.filter((o) => o.status === 'accepted' || o.status === 'assigned').length
+  const basketCount = useGame((s) => s.basket.length)
 
   const pick = (t: Tab) => {
     setTab(t)
@@ -35,11 +38,17 @@ export function Drawer() {
           <button className={tab === 'market' ? 'active' : ''} onClick={() => pick('market')}>
             Giełda <span className="count">{offers.length}</span>
           </button>
+          <button className={tab === 'basket' ? 'active' : ''} onClick={() => pick('basket')} title="Oferty odłożone do planowania dnia pojazdu">
+            Koszyk <span className="count">{basketCount}</span>
+          </button>
           <button className={tab === 'orders' ? 'active' : ''} onClick={() => pick('orders')}>
             Moje zlecenia <span className="count">{open}</span>
           </button>
           <button className={tab === 'fleet' ? 'active' : ''} onClick={() => pick('fleet')}>
             Flota
+          </button>
+          <button className={tab === 'finance' ? 'active' : ''} onClick={() => pick('finance')}>
+            Finanse
           </button>
         </div>
         <div className="sizes">
@@ -53,8 +62,10 @@ export function Drawer() {
       {size !== 'min' && (
         <div className="drawer-body">
           {tab === 'market' && <MarketTab offers={offers} now={now} />}
+          {tab === 'basket' && <BasketTab now={now} />}
           {tab === 'orders' && <OrdersTab now={now} />}
           {tab === 'fleet' && <FleetTab />}
+          {tab === 'finance' && <FinanceTab now={now} />}
         </div>
       )}
     </section>
@@ -69,6 +80,19 @@ const MAX_ROWS = 200
 const NEAR_KM = 100
 const MAX_NEAR_ROWS = 100
 
+/** Szybkie ustawienie filtrów pod typ pojazdu: zabudowa, masa i palety jak jego ładowność. */
+interface SizePreset {
+  label: string
+  body: Body
+  maxKg: number
+  pallets: number
+}
+const SIZE_PRESETS: SizePreset[] = [
+  ...Object.values(VEHICLE_MODELS).flatMap((m) => (m.capacity ? [{ label: m.name, body: m.capacity.body, maxKg: m.capacity.capacityKg, pallets: m.capacity.pallets }] : [])),
+  ...Object.values(TRAILER_MODELS).map((m) => ({ label: `Ciągnik + ${m.name.toLowerCase()}`, body: m.capacity.body, maxKg: m.capacity.capacityKg, pallets: m.capacity.pallets })),
+]
+const presetText = (p: SizePreset) => `${p.label} (${BODY_NAMES[p.body]}, do ${fmtTons(p.maxKg)}${p.pallets ? `, ${p.pallets} pal.` : ''})`
+
 function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
   const base = useGame((s) => s.base)
   const vehicles = useGame((s) => s.vehicles)
@@ -80,6 +104,31 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
   const [maxKm, setMaxKm] = useState('')
   const [distFrom, setDistFrom] = useState<'base' | 'fleet'>('base')
   const [text, setText] = useState('')
+  /** Gdzie szukać wpisanej miejscowości: w załadunku, rozładunku albo w obu. */
+  const [searchIn, setSearchIn] = useState<'ab' | 'a' | 'b'>('ab')
+  const [minT, setMinT] = useState('')
+  const [maxT, setMaxT] = useState('')
+  const [maxPal, setMaxPal] = useState('')
+
+  const applyPreset = (i: number) => {
+    const p = SIZE_PRESETS[i]
+    if (!p) return
+    setBody(p.body)
+    setMinT('')
+    setMaxT(String(p.maxKg / 1000))
+    setMaxPal(p.pallets ? String(p.pallets) : '')
+  }
+  const clearFilters = () => {
+    setBody('')
+    setReach('')
+    setMaxKm('')
+    setText('')
+    setSearchIn('ab')
+    setMinT('')
+    setMaxT('')
+    setMaxPal('')
+  }
+  const tons = (v: string) => Number(v.replace(',', '.')) * 1000
 
   // Odległość A od bazy albo od najbliższego pojazdu (tam, gdzie skończy swoje zadania).
   const points: LngLat[] = distFrom === 'base' ? [base.pos] : vehicles.map((v) => queueEnd(v, now).pos)
@@ -90,15 +139,24 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
     (o) =>
       (body === '' || (body === 'fleet' ? fitsFleet(o, caps) : o.bodies.includes(body))) &&
       (reach === '' || o.reach === reach) &&
-      (maxKm === '' || distA(o) <= Number(maxKm)),
+      (maxKm === '' || distA(o) <= Number(maxKm)) &&
+      (minT === '' || o.weightKg >= tons(minT)) &&
+      (maxT === '' || o.weightKg <= tons(maxT)) &&
+      (maxPal === '' || o.pallets <= Number(maxPal)),
   )
 
   // Wyszukiwanie miasta: najpierw zlecenia z tym miastem, pod belką najbliższe okolice.
   const q = normalizeName(text)
   const town = findTown(text)
-  const matches = (o: Offer) => normalizeName(o.from.name).includes(q) || normalizeName(o.to.name).includes(q)
+  const matches = (o: Offer) =>
+    (searchIn !== 'b' && nameMatches(o.from.name, q)) || (searchIn !== 'a' && nameMatches(o.to.name, q))
   const rows = q ? filtered.filter(matches) : filtered
-  const nearDist = (o: Offer) => (town ? Math.min(km(town.pos, o.from.pos), km(town.pos, o.to.pos)) : Infinity)
+  const nearDist = (o: Offer) => {
+    if (!town) return Infinity
+    if (searchIn === 'a') return km(town.pos, o.from.pos)
+    if (searchIn === 'b') return km(town.pos, o.to.pos)
+    return Math.min(km(town.pos, o.from.pos), km(town.pos, o.to.pos))
+  }
   const near = town
     ? filtered
         .filter((o) => !matches(o) && nearDist(o) <= NEAR_KM)
@@ -106,14 +164,31 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
         .slice(0, MAX_NEAR_ROWS)
     : []
 
+  // Kliknięcie miejscowości: szukamy ofert w niej i w okolicy. Z rozładunku (B) szukamy
+  // od razu kolejnego załadunku tam, gdzie pojazd skończy kurs.
+  const townLink = (name: string, end: 'a' | 'b') => (
+    <button
+      className="link town"
+      title={end === 'b' ? `Szukaj kolejnego załadunku w okolicach: ${name}` : `Pokaż oferty z okolic: ${name}`}
+      onClick={(e) => {
+        e.stopPropagation()
+        setText(name)
+        if (end === 'b') setSearchIn('a')
+      }}
+    >
+      {name}
+    </button>
+  )
+
   const columns: Column<Offer>[] = [
+    { key: 'basket', label: '', render: (o) => <BasketToggle id={o.id} /> },
     { key: 'no', label: 'Nr', render: (o) => `#${o.no}`, sort: (o) => o.no },
     {
       key: 'from',
       label: 'Załadunek',
       render: (o) => (
         <>
-          <strong>{o.from.name}</strong>
+          {townLink(o.from.name, 'a')}
           <div className="sub">{fmtWindow(o.loadFrom, o.loadTo, now)}</div>
         </>
       ),
@@ -125,7 +200,7 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
       label: 'Rozładunek',
       render: (o) => (
         <>
-          <strong>{o.to.name}</strong>
+          {townLink(o.to.name, 'b')}
           <div className="sub">do {fmtWhen(o.deliverBy, now)}</div>
         </>
       ),
@@ -137,6 +212,15 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
     { key: 'kg', label: 'Masa', render: (o) => fmtTons(o.weightKg), sort: (o) => o.weightKg, align: 'right' },
     { key: 'pal', label: 'Palety', render: (o) => o.pallets || '–', sort: (o) => o.pallets, align: 'right' },
     { key: 'body', label: 'Zabudowa', render: bodiesText, sort: bodiesText },
+    { key: 'price', label: 'Stawka', render: (o) => fmtMoney(o.price), sort: (o) => o.price, align: 'right' },
+    {
+      key: 'rate',
+      label: 'zł/km',
+      render: (o) => <span className="sub">{isFlatPrice(o) ? 'za kurs' : fmtRate(o.price / o.estKm)}</span>,
+      sort: (o) => o.price / o.estKm,
+      align: 'right',
+      title: 'Stawka na km kursu A→B (szacunkowe km); krótkie kursy mają stawkę minimalną „za kurs”. Dojazd do A nie jest płatny',
+    },
     {
       key: 'dist',
       label: distFrom === 'base' ? 'A od bazy' : 'A od pojazdu',
@@ -172,8 +256,21 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
 
   return (
     <>
-      <div className="filters">
-        <input type="search" placeholder="Miasto A lub B…" value={text} onChange={(e) => setText(e.target.value)} />
+      <Filters>
+        <div className="search-group" title="Gdzie szukać wpisanej miejscowości">
+          <input type="search" placeholder="Miejscowość…" value={text} onChange={(e) => setText(e.target.value)} />
+          {(
+            [
+              ['ab', 'A lub B'],
+              ['a', 'Załadunek'],
+              ['b', 'Rozładunek'],
+            ] as const
+          ).map(([mode, label]) => (
+            <button key={mode} className={searchIn === mode ? 'active' : ''} onClick={() => setSearchIn(mode)}>
+              {label}
+            </button>
+          ))}
+        </div>
         <select value={body} onChange={(e) => setBody(e.target.value as typeof body)}>
           <option value="">Każda zabudowa</option>
           <option value="fleet">Pasuje do mojej floty</option>
@@ -198,10 +295,29 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
             <option value="fleet">najbliższego pojazdu</option>
           </select>
         </label>
+        <label>
+          masa{' '}
+          <input className="narrow" inputMode="decimal" value={minT} onChange={(e) => setMinT(e.target.value)} placeholder="od" /> –{' '}
+          <input className="narrow" inputMode="decimal" value={maxT} onChange={(e) => setMaxT(e.target.value)} placeholder="do" /> t
+        </label>
+        <label>
+          palety do <input className="narrow" type="number" min={0} max={33} value={maxPal} onChange={(e) => setMaxPal(e.target.value)} placeholder="∞" />
+        </label>
+        <select className="preset" value="" onChange={(e) => applyPreset(Number(e.target.value))} title="Ustawia zabudowę, masę i palety jak ładowność pojazdu">
+          <option value="">Pod pojazd…</option>
+          {SIZE_PRESETS.map((p, i) => (
+            <option key={p.label} value={i}>
+              {presetText(p)}
+            </option>
+          ))}
+        </select>
+        <button className="ghost" onClick={clearFilters}>
+          Wyczyść
+        </button>
         <span className="muted">
           {rows.length} z {offers.length}
         </span>
-      </div>
+      </Filters>
       <DataTable
         rows={rows}
         columns={columns}
@@ -272,6 +388,18 @@ function OrdersTab({ now }: { now: number }) {
     { key: 'body', label: 'Zabudowa', render: bodiesText },
     { key: 'vehicle', label: 'Pojazd', render: (o) => <span className="nowrap">{vehicleName(o)}</span>, sort: vehicleName },
     {
+      key: 'price',
+      label: 'Stawka',
+      render: (o) => (
+        <span className="nowrap">
+          {fmtMoney(o.price)}
+          {o.penaltyZl ? <span className="money-minus"> {fmtMoney(-o.penaltyZl)}</span> : null}
+        </span>
+      ),
+      sort: (o) => o.price,
+      align: 'right',
+    },
+    {
       key: 'cancel',
       label: 'Rezygnacja',
       render: (o) => {
@@ -306,7 +434,7 @@ function FleetTab() {
   const vehicles = useGame((s) => s.vehicles)
   return (
     <>
-      <div className="filters">
+      <Filters>
         <div className="tabs">
           <button className={sub === 'vehicles' ? 'active' : ''} onClick={() => setSub('vehicles')}>
             Pojazdy <span className="count">{vehicles.length}</span>
@@ -315,7 +443,7 @@ function FleetTab() {
             Naczepy <span className="count">{trailers.length}</span>
           </button>
         </div>
-      </div>
+      </Filters>
       {sub === 'vehicles' ? <VehiclesTable /> : <TrailersTable />}
     </>
   )
@@ -422,5 +550,53 @@ function TrailersTable() {
       selectedKey={selection?.kind === 'trailer' ? selection.id : null}
       onRowClick={(t) => select(t.id)}
     />
+  )
+}
+
+function FinanceTab({ now }: { now: number }) {
+  const ledger = useGame((s) => s.ledger)
+  const balance = useGame((s) => s.balance)
+  const vehicles = useGame((s) => s.vehicles)
+  const trailers = useGame((s) => s.trailers)
+  const midnight = new Date(now).setHours(0, 0, 0, 0)
+  const today = ledgerSums(ledger, midnight)
+  const columns: Column<LedgerEntry>[] = [
+    { key: 'at', label: 'Kiedy', render: (e) => <span className="nowrap">{fmtWhen(e.at, now)}</span>, sort: (e) => e.at },
+    { key: 'kind', label: 'Rodzaj', render: (e) => LEDGER_NAMES[e.kind], sort: (e) => e.kind },
+    { key: 'text', label: 'Opis', render: (e) => e.text },
+    {
+      key: 'amount',
+      label: 'Kwota',
+      render: (e) => <span className={e.amount < 0 ? 'money-minus' : 'money-plus'}>{fmtMoney(e.amount, true)}</span>,
+      sort: (e) => e.amount,
+      align: 'right',
+    },
+  ]
+  const tile = (label: string, zl: number, sign = true) => (
+    <div>
+      <span>{label}</span>
+      <strong className={zl < 0 ? 'money-minus' : zl > 0 && sign ? 'money-plus' : ''}>{fmtMoney(zl, sign)}</strong>
+    </div>
+  )
+  return (
+    <>
+      <div className="fin-summary">
+        {tile('Saldo', balance, false)}
+        {tile('Dziś: przychody', today.income)}
+        {tile('Dziś: paliwo', today.fuel)}
+        {tile('Dziś: kary', today.penalty)}
+        {tile('Dziś: wynik', today.total)}
+        <div>
+          <span>Koszty stałe floty</span>
+          <strong>{fmtMoney(fleetDailyCost(vehicles, trailers))} / dobę</strong>
+        </div>
+      </div>
+      <DataTable
+        rows={ledger}
+        columns={columns}
+        rowKey={(e) => `${e.at}-${e.kind}-${e.text}-${e.amount}`}
+        empty="Brak operacji. Pierwsze wpływy po dostarczeniu zlecenia, koszty stałe o północy."
+      />
+    </>
   )
 }

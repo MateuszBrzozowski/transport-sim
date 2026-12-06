@@ -159,7 +159,7 @@ button:disabled { opacity: .5; cursor: default; }
 
 .table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .table th { position: sticky; top: 0; background: var(--head); text-align: left; font-weight: 600; color: var(--head-text); padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; user-select: none; }
-.filters + .table th { top: 41px; }
+.filters + .table th { top: var(--filters-h, 41px); }
 .table th.sortable { cursor: pointer; }
 .table th.sortable:hover { background: var(--hover); }
 .table td { padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -207,3 +207,29 @@ button.link:hover { text-decoration: underline; background: none; }
 .misfits summary { cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
 .misfits li { padding: 4px 0; font-size: 12px; }
 .filters .tabs button { padding: 2px 10px; }
+.topbar .balance { font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 600; color: #86efac; }
+.topbar .balance.negative { color: #fca5a5; }
+.money-plus { color: var(--st-free); }
+.money-minus { color: var(--danger-text); }
+.fin-summary { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); }
+.fin-summary div { display: flex; flex-direction: column; }
+.fin-summary span { font-size: 12px; color: var(--muted); }
+.fin-summary strong { font-variant-numeric: tabular-nums; }
+.estimate { font-variant-numeric: tabular-nums; }
+.filters input.narrow { width: 56px; }
+.filters select.preset { max-width: 180px; }
+button.basket-btn { min-width: 26px; padding: 0 6px; font-weight: 700; color: var(--accent-text); }
+button.basket-btn.in { background: var(--accent-soft); border-color: var(--accent); }
+.actions button.basket-btn { padding: 4px 10px; font-weight: 600; }
+button.mini { padding: 0 5px; font-size: 12px; min-width: 22px; }
+button.link.town { color: var(--text); font-weight: 700; }
+button.link.town:hover { color: var(--accent-text); }
+.hint.pad { padding: 8px 10px; margin: 0; }
+/* Wyszukiwarka miejscowości z przełącznikiem A / B: jedna kontrolka */
+.filters .search-group { display: flex; align-items: stretch; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--input); }
+.filters .search-group input { border: 0; border-radius: 0; background: transparent; }
+.filters .search-group input:focus { outline: none; }
+.filters .search-group:focus-within { border-color: var(--accent); }
+.filters .search-group button { border: 0; border-left: 1px solid var(--border); border-radius: 0; background: transparent; color: var(--muted); font-size: 12px; padding: 0 10px; }
+.filters .search-group button:hover { background: var(--hover); color: var(--text); }
+.filters .search-group button.active { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }

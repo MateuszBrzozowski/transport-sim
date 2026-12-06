@@ -1,5 +1,5 @@
 import { useGame, useGameNow } from '../store/game'
-import { fmtDateTime } from './format'
+import { fmtDateTime, fmtMoney } from './format'
 import { useTheme } from './theme'
 
 const SPEEDS = [
@@ -14,12 +14,16 @@ export function TopBar() {
   const speed = useGame((s) => s.clock.speed)
   const setSpeed = useGame((s) => s.setSpeed)
   const newGame = useGame((s) => s.newGame)
+  const balance = useGame((s) => s.balance)
   const theme = useTheme((s) => s.theme)
   const toggleTheme = useTheme((s) => s.toggle)
 
   return (
     <header className="topbar">
       <strong className="brand">Firma transportowa</strong>
+      <span className={balance < 0 ? 'balance negative' : 'balance'} title="Saldo">
+        {fmtMoney(balance)}
+      </span>
       <span className="clock">{fmtDateTime(now)}</span>
       <div className="speeds">
         {SPEEDS.map((s) => (

@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { type ReactNode, useLayoutEffect, useMemo, useRef } from 'react'
 import { type Lateness, STAGE_NAMES, type Stage } from '../sim/contract'
 import { activeOffers } from '../sim/market'
 import type { Offer, Order, Trailer, Vehicle } from '../sim/types'
@@ -74,3 +74,25 @@ export function LateBadges({ late, order }: { late: Lateness; order: Order }) {
     </>
   )
 }
+
+/**
+ * Pasek filtrów przyklejony nad tabelą. Gdy zawija się do kilku wierszy, nagłówek tabeli
+ * musi przykleić się niżej: wysokość paska trafia do zmiennej CSS `--filters-h`.
+ */
+export function Filters({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = ref.current!
+    const update = () => el.parentElement?.style.setProperty('--filters-h', `${el.offsetHeight}px`)
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  return (
+    <div ref={ref} className="filters">
+      {children}
+    </div>
+  )
+}
+

@@ -1,0 +1,8 @@
+node_modules
+dist
+*.local
+
+# Notatki sesji i instrukcje dla asystenta (lokalne, jak w warehouse-sim)
+session-logs/
+CLAUDE.md
+*.stackdump

@@ -1,0 +1,60 @@
+import { useMemo } from 'react'
+import { type Lateness, STAGE_NAMES, type Stage } from '../sim/contract'
+import { activeOffers } from '../sim/market'
+import type { Offer, Order, Trailer, Vehicle } from '../sim/types'
+import { BODY_NAMES, type Capacity, VEHICLE_MODELS, capacityOf, cannotCarry, trailerModel, vehicleModel } from '../sim/vehicles'
+import { useGame, useGameNow } from '../store/game'
+import { fmtTons } from './format'
+
+export const bodiesText = (o: Pick<Offer, 'bodies'>) => o.bodies.map((b) => BODY_NAMES[b]).join(' / ')
+
+/** Np. „Mrożonki, 12,4 t, 18 pal.”. */
+export const cargoText = (o: Offer) => `${o.cargo}, ${fmtTons(o.weightKg)}${o.pallets ? `, ${o.pallets} pal.` : ''}`
+
+export function capText(v: Vehicle, t: Trailer | null): string {
+  const cap = capacityOf(v, t)
+  if (!cap) return 'bez naczepy'
+  return `${BODY_NAMES[cap.body]}, ${fmtTons(cap.capacityKg)}${cap.pallets ? `, ${cap.pallets} pal.` : ''}`
+}
+
+/** Model pojazdu, a dla ciągnika także podpięta naczepa. */
+export function unitText(v: Vehicle, trailers: Trailer[]): string {
+  const t = trailers.find((x) => x.id === v.trailerId)
+  return t ? `${vehicleModel(v).name} + ${t.name} (${trailerModel(t).name})` : vehicleModel(v).name
+}
+
+/** Ładowności całej floty (z każdą naczepą), do filtra „pasuje do mojej floty”. */
+export function fleetCapacities(vehicles: Vehicle[], trailers: Trailer[]): Capacity[] {
+  const caps: Capacity[] = []
+  for (const v of vehicles) {
+    const c = VEHICLE_MODELS[v.model].capacity
+    if (c) caps.push(c)
+  }
+  if (vehicles.some((v) => vehicleModel(v).cls === 'tractor')) caps.push(...trailers.map((t) => trailerModel(t).capacity))
+  return caps
+}
+
+export const fitsFleet = (o: Offer, caps: Capacity[]) => caps.some((c) => cannotCarry(c, o) === null)
+
+/** Oferty na giełdzie teraz (bez wziętych przez gracza). Odświeżane co 2 s. */
+export function useMarket(): { offers: Offer[]; now: number } {
+  const now = useGameNow(2000)
+  const seed = useGame((s) => s.seed)
+  const orders = useGame((s) => s.orders)
+  const offers = useMemo(() => activeOffers(seed, now, new Set(orders.map((o) => o.id))), [seed, now, orders])
+  return { offers, now }
+}
+
+export function StageBadge({ stage }: { stage: Stage }) {
+  return <span className={`badge stage-${stage}`}>{STAGE_NAMES[stage]}</span>
+}
+
+export function LateBadges({ late, order }: { late: Lateness; order: Order }) {
+  return (
+    <>
+      {late.load && <span className="badge warn">spóźnione: załadunek</span>}
+      {late.delivery && <span className="badge warn">spóźnione: rozładunek</span>}
+      {order.penalty && <span className="badge warn">kara za rezygnację</span>}
+    </>
+  )
+}

@@ -1,0 +1,38 @@
+import { useGame, useGameNow } from '../store/game'
+import { fmtDateTime } from './format'
+
+const SPEEDS = [
+  { speed: 0, label: '⏸' },
+  { speed: 1, label: '1:1' },
+  { speed: 60, label: 'x60', test: true },
+  { speed: 600, label: 'x600', test: true },
+]
+
+export function TopBar() {
+  const now = useGameNow(250)
+  const speed = useGame((s) => s.clock.speed)
+  const setSpeed = useGame((s) => s.setSpeed)
+  const newGame = useGame((s) => s.newGame)
+
+  return (
+    <header className="topbar">
+      <strong className="brand">Firma transportowa</strong>
+      <span className="clock">{fmtDateTime(now)}</span>
+      <div className="speeds">
+        {SPEEDS.map((s) => (
+          <button
+            key={s.speed}
+            className={s.speed === speed ? 'active' : ''}
+            title={s.test ? 'Przyspieszenie tylko do testów' : undefined}
+            onClick={() => setSpeed(s.speed)}
+          >
+            {s.label}
+          </button>
+        ))}
+      </div>
+      <button className="ghost" onClick={() => confirm('Zacząć od nowa? Stan gry zostanie usunięty.') && newGame()}>
+        Nowa gra
+      </button>
+    </header>
+  )
+}

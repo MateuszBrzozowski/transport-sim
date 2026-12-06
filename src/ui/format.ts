@@ -1,0 +1,50 @@
+// Formatery tworzymy raz: `toLocaleString` z opcjami za każdym razem buduje nowy i jest wolne
+// (przy kilkuset wierszach tabeli to setki milisekund).
+const DATE_TIME = new Intl.DateTimeFormat('pl-PL', {
+  day: '2-digit',
+  month: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+})
+const TIME = new Intl.DateTimeFormat('pl-PL', { hour: '2-digit', minute: '2-digit' })
+const DATE = new Intl.DateTimeFormat('pl-PL', { day: '2-digit', month: '2-digit' })
+const TONS = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 1 })
+
+export const fmtDateTime = (ms: number) => DATE_TIME.format(ms)
+
+export const fmtTime = (ms: number) => TIME.format(ms)
+
+export function fmtDuration(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds))
+  const h = Math.floor(s / 3600)
+  const m = Math.floor((s % 3600) / 60)
+  return h > 0 ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`
+}
+
+export const fmtKm = (meters: number) => `${(meters / 1000).toFixed(0)} km`
+
+const dayKey = (ms: number) => {
+  const d = new Date(ms)
+  return d.getFullYear() * 400 + d.getMonth() * 32 + d.getDate()
+}
+const DAY = 86_400_000
+
+/** „dziś”, „jutro” albo data, względem chwili `now` (czasu gry). */
+export function fmtDay(ms: number, now: number): string {
+  if (dayKey(ms) === dayKey(now)) return 'dziś'
+  if (dayKey(ms) === dayKey(now + DAY)) return 'jutro'
+  if (dayKey(ms) === dayKey(now - DAY)) return 'wczoraj'
+  return DATE.format(ms)
+}
+
+/** Np. „jutro 08:00”. */
+export const fmtWhen = (ms: number, now: number) => `${fmtDay(ms, now)} ${fmtTime(ms)}`
+
+/** Okno czasowe, np. „dziś 08:00–14:00” albo „dziś 18:00 – jutro 02:00”. */
+export function fmtWindow(from: number, to: number, now: number): string {
+  if (dayKey(from) === dayKey(to)) return `${fmtDay(from, now)} ${fmtTime(from)}–${fmtTime(to)}`
+  return `${fmtWhen(from, now)} – ${fmtWhen(to, now)}`
+}
+
+export const fmtTons = (kg: number) => `${TONS.format(kg / 1000)} t`

@@ -46,6 +46,7 @@ const fuelText = (c: CatalogVehicle) => {
 export function ShopTab() {
   const [sub, setSub] = useState<ShopUnit>('vehicle')
   const [type, setType] = useState('')
+  const [make, setMake] = useState('')
   const selection = useGame((s) => s.selection)
   const select = useGame((s) => s.selectShop)
   const selected = selection?.kind === 'shop' ? selection.id : null
@@ -55,6 +56,7 @@ export function ShopTab() {
     { key: 'make', label: 'Marka', render: (c) => <strong>{c.make}</strong>, sort: (c) => c.make },
     { key: 'model', label: 'Model', render: (c) => c.model, sort: (c) => c.model },
     { key: 'type', label: 'Typ', render: (c) => VEHICLE_MODELS[c.type].name, sort: (c) => c.type },
+    { key: 'hp', label: 'Moc', render: (c) => `${c.hp} KM`, sort: (c) => c.hp, align: 'right' },
     { key: 'cap', label: 'Zabudowa i ładowność', render: vehicleCap },
     { key: 'lic', label: 'Prawo jazdy', render: (c) => LICENSE_FOR_CLASS[VEHICLE_MODELS[c.type].cls] },
     { key: 'fuel', label: 'Spalanie /100 km', render: fuelText, sort: (c) => VEHICLE_MODELS[c.type].fuelL100 * c.fuel, align: 'right' },
@@ -70,15 +72,25 @@ export function ShopTab() {
     { key: 'rate', label: 'Leasing od', render: (c) => `${fmtMoney(rate(c.price))}/mies.`, sort: (c) => c.price, align: 'right' },
   ]
   const types = sub === 'vehicle' ? Object.values(VEHICLE_MODELS) : Object.values(TRAILER_MODELS)
+  const catalog: (CatalogVehicle | CatalogTrailer)[] = sub === 'vehicle' ? CATALOG_VEHICLES : CATALOG_TRAILERS
+  // Marki z liczbą modeli (w wybranym typie), alfabetycznie.
+  const makes = [...new Set(catalog.map((c) => c.make))].sort((a, b) => a.localeCompare(b, 'pl'))
+  const count = (m: string) => catalog.filter((c) => c.make === m && (!type || c.type === type)).length
+  const shown = <T extends CatalogVehicle | CatalogTrailer>(rows: T[]) => rows.filter((c) => (!type || c.type === type) && (!make || c.make === make))
+  const switchSub = (u: ShopUnit) => {
+    setSub(u)
+    setType('')
+    setMake('')
+  }
 
   return (
     <>
       <Filters>
         <div className="tabs">
-          <button className={sub === 'vehicle' ? 'active' : ''} onClick={() => (setSub('vehicle'), setType(''))}>
+          <button className={sub === 'vehicle' ? 'active' : ''} onClick={() => switchSub('vehicle')}>
             Pojazdy <span className="count">{CATALOG_VEHICLES.length}</span>
           </button>
-          <button className={sub === 'trailer' ? 'active' : ''} onClick={() => (setSub('trailer'), setType(''))}>
+          <button className={sub === 'trailer' ? 'active' : ''} onClick={() => switchSub('trailer')}>
             Naczepy <span className="count">{CATALOG_TRAILERS.length}</span>
           </button>
         </div>
@@ -90,11 +102,19 @@ export function ShopTab() {
             </option>
           ))}
         </select>
+        <select value={make} onChange={(e) => setMake(e.target.value)}>
+          <option value="">Wszystkie marki</option>
+          {makes.map((m) => (
+            <option key={m} value={m} disabled={count(m) === 0}>
+              {m} ({count(m)})
+            </option>
+          ))}
+        </select>
         <span className="muted small">Ceny netto, nowe. Leasing od: wpłata {pct(DEFAULT_LEASE.down)}, {DEFAULT_LEASE.months} mies.</span>
       </Filters>
       {sub === 'vehicle' ? (
         <DataTable
-          rows={CATALOG_VEHICLES.filter((c) => !type || c.type === type)}
+          rows={shown(CATALOG_VEHICLES)}
           columns={vehicleCols}
           rowKey={(c) => c.id}
           selectedKey={selected}
@@ -102,7 +122,7 @@ export function ShopTab() {
         />
       ) : (
         <DataTable
-          rows={CATALOG_TRAILERS.filter((c) => !type || c.type === type)}
+          rows={shown(CATALOG_TRAILERS)}
           columns={trailerCols}
           rowKey={(c) => c.id}
           selectedKey={selected}
@@ -148,7 +168,7 @@ export function ShopDetails({ unit, id }: { unit: ShopUnit; id: string }) {
         <br />
         <span className="muted">
           {unit === 'vehicle' ? vehicleCap(c as CatalogVehicle) : trailerCap(c as CatalogTrailer)}
-          {unit === 'vehicle' && ` · spalanie ${fuelText(c as CatalogVehicle)}/100 km · kat. ${LICENSE_FOR_CLASS[cls!]}`}
+          {unit === 'vehicle' && ` · ${(c as CatalogVehicle).hp} KM · spalanie ${fuelText(c as CatalogVehicle)}/100 km · kat. ${LICENSE_FOR_CLASS[cls!]}`}
         </span>
       </p>
       <dl>

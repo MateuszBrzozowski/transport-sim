@@ -72,7 +72,8 @@ Wartości są orientacyjne (realia rynku PL), do strojenia w trakcie gry.
 
 Decyzje użytkownika:
 - **Prawdziwe marki i modele** (Volvo FH 500, Scania R 450, Schmitz Cargobull S.KO Cool, Wielton…), tylko jako tekst, bez logo. Wszystkie nazwy są w `src/data/catalog.ts`, żeby dało się je podmienić w jednym miejscu. W sklepie dopisek: „Nazwy i znaki towarowe należą do ich właścicieli. Gra nie jest powiązana z producentami.” Gdyby gra zaczęła zarabiać (także reklamy, „wesprzyj”), przejść na nazwy wymyślone albo licencję.
-- **Marka zmienia cenę i spalanie** (mnożnik ±5%, szacunek); typ pojazdu (zabudowa, ładowność, kategoria prawa jazdy) zostaje jak w katalogu typów. Później: awaryjność.
+- **Kilka modeli na markę** (użytkownik: „biednie jest”): w każdym typie różne moce, długości, kabiny i zabudowy, np. Volvo FM 460, FH 460/500/540, FH Aero, FH16 750; Scania R 410/450, S 500/540, S 660 V8. Razem 108 pojazdów i 40 naczep; w sklepie filtr marki i kolumna mocy (moc na razie tylko informacyjnie).
+- **Marka i model zmieniają cenę i spalanie** (mnożnik ±5%, szacunek); typ pojazdu (zabudowa, ładowność, kategoria prawa jazdy) zostaje jak w katalogu typów. Później: awaryjność.
 - **Numer boczny** w przedziałach: busy 1xx, solówki 2xx, ciągniki 3xx, naczepy 5xx (pierwszy wolny). Gracz może zmienić.
 - **Rejestracja**: wyróżnik firmy + losowa reszta w polskim formacie (`EL 4K21X`; 3-literowy wyróżnik: 4–5 znaków). Wyróżnik podpowiadany z miejsca bazy (`src/data/plates.ts`, wszystkie miejscowości; część sprawdzona w Wikipedii, reszta z pamięci, do weryfikacji), do zmiany w panelu bazy. Numer każdego pojazdu i naczepy gracz może zmienić (unikalny).
 - **Zakup za gotówkę albo w leasingu** na realnych warunkach. Kredyty i bank: osobny temat. Saldo startowe na razie 10 mln zł do testów, docelowe do przemyślenia.

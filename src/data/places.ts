@@ -61,3 +61,6 @@ export function findTown(query: string): Town | null {
 }
 
 export const DEFAULT_BASE: Place = { id: 'base', name: 'Łódź', pos: [19.4, 51.745] }
+
+/** Baza w wybranej miejscowości (id miejscowości, więc działa podpowiedź wyróżnika tablic). */
+export const baseIn = (town: Town): Place => ({ id: town.id, name: town.name, pos: town.pos })

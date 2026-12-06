@@ -86,3 +86,11 @@ Model kosztów (`src/sim/ownership.ts`), wszystko z czasu, naliczane o północy
 - **Wartość przy sprzedaży**: od razu −20%, potem −15% rocznie, nie mniej niż 20% ceny. Szacunek z ogłoszenia: DAF XF 480 z 2024 r., 214 tys. km, ok. 63% ceny nowego.
 - **Ceny**: z ogłoszeń dealerów 2025–2026 tam, gdzie były (ciągniki Volvo i Scania, wywrotki 8x4, busy Ford, Renault i Mercedes, naczepy Schmitz, Krone, Faymonville); reszta oznaczona w sklepie „≈” jako szacunek. Źródła w komentarzu `catalog.ts`.
 - Księga: rodzaje „Ubezpieczenie”, „Leasing”, „Zakup i sprzedaż” (zamiast dawnych „Kosztów stałych”).
+
+## Nowa gra: baza i scenariusz floty (2026-12-06, część 4)
+- Przy pierwszym uruchomieniu i po „Nowa gra” na pasku pokazuje się okno wyboru. Przy pierwszym uruchomieniu nie da się go zamknąć. Zapisy sprzed tej zmiany są traktowane jako już rozpoczęte gry (`persist` `version: 1` + `migrate`).
+- **Baza**: dowolna z 216 miejscowości (wyszukiwanie, lista według ludności). Baza dostaje id miejscowości (`baseIn(town)`), więc działa podpowiedź wyróżnika tablic (`defaultPlatePrefix`), którą można potem zmienić w panelu bazy.
+- **Scenariusze dotyczą tylko floty** (`SCENARIOS` w `data/fleet.ts`):
+  - „Flota testowa” (`test`, domyślny): każdy typ po jednym, dwa ciągniki, sześć naczep;
+  - „Mała firma z busem” (`van`): jeden Ford Transit.
+  Cała flota jest w leasingu, a kierowców jest po jednym na pojazd. Saldo startowe jest wspólne (10 mln zł do testów). Saldo, bank i kredyty dojdą później, wtedy miejsce na nie będzie w `Scenario`.

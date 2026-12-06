@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { catalogTrailer, catalogVehicle, makeModel } from '../data/catalog'
-import { defaultPlatePrefix, startingFleet } from '../data/fleet'
+import { DEFAULT_SCENARIO, type ScenarioId, defaultPlatePrefix, startingFleet } from '../data/fleet'
 import { normalizePlate, normalizePrefix, randomPlate } from '../data/plates'
-import { DEFAULT_BASE, nearestTown } from '../data/places'
+import { DEFAULT_BASE, baseIn, nearestTown, townById } from '../data/places'
 import { fetchRoute } from '../routing/osrm'
 import { type ClockState, gameTime, realtimeClock, withSpeed } from '../sim/clock'
 import { acceptOffer, cancelTerms, findJob, planLateness } from '../sim/contract'
@@ -80,6 +80,12 @@ interface GameState {
   fixedPaidUntil: number
   /** Wyróżnik tablic rejestracyjnych nowych pojazdów, np. „EL”. */
   platePrefix: string
+  /** Scenariusz floty, z którym zaczęła się gra. */
+  scenario: ScenarioId
+  /** Czy gracz wybrał już bazę i scenariusz (przy pierwszym uruchomieniu okno wyboru). */
+  started: boolean
+  /** Okno „Nowa gra” otwarte z paska (w trakcie gry). */
+  setupOpen: boolean
   /** Kupione pojazdy i naczepy w drodze do bazy. */
   deliveries: Delivery[]
   /** Wyjazd przy przydziale zlecenia: tak, żeby zdążyć na okno załadunku (true), albo od razu. Zapamiętany wybór gracza. */
@@ -147,7 +153,14 @@ interface GameState {
   settle(gameNow: number): void
   dismissNotice(id: number): void
   clearNotices(): void
-  newGame(): void
+  /** Nowa gra w wybranej bazie (id miejscowości) i ze scenariuszem floty. */
+  newGame(setup?: GameSetup): void
+  setSetupOpen(open: boolean): void
+}
+
+export interface GameSetup {
+  townId: string
+  scenario: ScenarioId
 }
 
 let noticeSeq = 0
@@ -212,10 +225,11 @@ export function driverLocked(d: Driver, vehicles: Vehicle[]): string | null {
   return null
 }
 
-function initialState(now: number) {
-  const base = DEFAULT_BASE
+function initialState(now: number, setup?: GameSetup) {
+  const base = setup ? baseIn(townById(setup.townId)) : DEFAULT_BASE
+  const scenario = setup?.scenario ?? DEFAULT_SCENARIO
   const seed = Math.floor(Math.random() * 2 ** 31)
-  const { vehicles, trailers } = startingFleet(base, now, seed)
+  const { vehicles, trailers } = startingFleet(base, now, seed, scenario)
   return {
     clock: realtimeClock(now),
     base,
@@ -230,6 +244,9 @@ function initialState(now: number) {
     ledger: [] as LedgerEntry[],
     fixedPaidUntil: now,
     platePrefix: defaultPlatePrefix(base),
+    scenario,
+    started: !!setup,
+    setupOpen: false,
     deliveries: [] as Delivery[],
     departOnTime: true,
     basket: [] as string[],
@@ -981,15 +998,20 @@ export const useGame = create<GameState>()(
         dismissNotice: (id) => set({ notices: get().notices.filter((n) => n.id !== id) }),
         clearNotices: () => set({ notices: [] }),
 
-        newGame: () => {
+        newGame: (setup) => {
           routeCache.clear()
-          set(initialState(Date.now()))
+          set(initialState(Date.now(), setup))
         },
+
+        setSetupOpen: (open) => set({ setupOpen: open }),
       }
     },
     {
       // v7: marki, rejestracje, leasing i sklep — starsze zapisy są pomijane.
       name: 'transport-save-v7',
+      // v1: wybór bazy i scenariusza. Zapisy sprzed tego są już rozpoczętymi grami, więc okna wyboru nie pokazujemy.
+      version: 1,
+      migrate: (old, version) => (version < 1 ? { ...(old as object), started: true, scenario: DEFAULT_SCENARIO } : old) as GameState,
       partialize: (s) => ({
         clock: s.clock,
         base: s.base,
@@ -1004,6 +1026,8 @@ export const useGame = create<GameState>()(
         ledger: s.ledger,
         fixedPaidUntil: s.fixedPaidUntil,
         platePrefix: s.platePrefix,
+        scenario: s.scenario,
+        started: s.started,
         deliveries: s.deliveries,
         departOnTime: s.departOnTime,
         basket: s.basket,

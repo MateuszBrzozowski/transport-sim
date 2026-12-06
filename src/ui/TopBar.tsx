@@ -13,7 +13,7 @@ export function TopBar() {
   const now = useGameNow(250)
   const speed = useGame((s) => s.clock.speed)
   const setSpeed = useGame((s) => s.setSpeed)
-  const newGame = useGame((s) => s.newGame)
+  const openSetup = useGame((s) => s.setSetupOpen)
   const balance = useGame((s) => s.balance)
   const theme = useTheme((s) => s.theme)
   const toggleTheme = useTheme((s) => s.toggle)
@@ -40,7 +40,7 @@ export function TopBar() {
       <button className="ghost" title="Przełącz motyw" onClick={toggleTheme}>
         {theme === 'dark' ? '☀ Jasny' : '☾ Ciemny'}
       </button>
-      <button className="ghost" onClick={() => confirm('Zacząć od nowa? Stan gry zostanie usunięty.') && newGame()}>
+      <button className="ghost" onClick={() => openSetup(true)}>
         Nowa gra
       </button>
     </header>

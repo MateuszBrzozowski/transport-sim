@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { MapView } from './map/MapView'
 import { nowInGame, useGame } from './store/game'
 import { Drawer } from './ui/Drawer'
+import { NewGame } from './ui/NewGame'
 import { Notices } from './ui/Notices'
 import { Sidebar } from './ui/Sidebar'
 import { TopBar } from './ui/TopBar'
@@ -33,6 +34,7 @@ export default function App() {
         </div>
         <Sidebar />
       </main>
+      <NewGame />
     </div>
   )
 }

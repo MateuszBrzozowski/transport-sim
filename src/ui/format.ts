@@ -18,6 +18,15 @@ export const fmtDateTime = (ms: number) => DATE_TIME.format(ms)
 
 export const fmtTime = (ms: number) => TIME.format(ms)
 
+/** Odmiana po liczbie: 1 zlecenie, 2 zlecenia, 5 zleceń. */
+export function plural(n: number, one: string, few: string, many: string): string {
+  if (n === 1) return one
+  const d = n % 10
+  const t = n % 100
+  return d >= 2 && d <= 4 && (t < 12 || t > 14) ? few : many
+}
+export const countOf = (n: number, one: string, few: string, many: string) => `${n} ${plural(n, one, few, many)}`
+
 const WEEKDAYS = ['niedz.', 'pon.', 'wt.', 'śr.', 'czw.', 'pt.', 'sob.']
 /** Skrót dnia tygodnia, np. „pon.”. */
 export const fmtWeekday = (ms: number) => WEEKDAYS[new Date(ms).getDay()]

@@ -14,7 +14,7 @@ import { atBaseAt, buildPhases, cutQueue, firstDrive, hosAt, isLoaded, jobDepart
 import { type LedgerEntry, START_BALANCE, cancelPenalty, fixedCharges, jobFuel, jobLatePenalty } from '../sim/money'
 import { DELIVERY_MS, type Delivery, type Payment, type Unit, fleetCharges, nextSideNo, purchase, saleTerms, unitCosts } from '../sim/ownership'
 import { isOnMarket, offerById } from '../sim/market'
-import { approachNeeds, firstMovable, orderPhases, rebuildQueue } from '../sim/queue'
+import { approachNeeds, firstMovable, orderPhases, rebuildQueue, stayRoute } from '../sim/queue'
 import type { Driver, GameEvent, Job, LngLat, Offer, Order, Place, Route, Trailer, Vehicle } from '../sim/types'
 import { capacityOf, cannotCarry, coupleTrailer, isIdleTractor, isTrailerFree, routeFor, samePlace, swapTrailer, vehicleModel } from '../sim/vehicles'
 
@@ -125,6 +125,11 @@ interface GameState {
   setBasketVehicle(id: string | null): void
   /** Bierze wszystkie oferty z koszyka, które są jeszcze na giełdzie; wzięte znikają z koszyka. */
   takeBasket(): number
+  /**
+   * Bierze oferty z koszyka (i już wzięte, jeszcze nieprzydzielone) i dopisuje je na koniec kolejki pojazdu koszyka,
+   * w kolejności z koszyka. Trasy z serwera po kolei; gdy się nie uda, zlecenia zostają „przyjęte”.
+   */
+  queueBasket(): Promise<void>
   planVehicle(vehicleId: string): void
   setDepartOnTime(onTime: boolean): void
   confirmPlan(): void
@@ -500,6 +505,76 @@ export const useGame = create<GameState>()(
           const taken = get().basket.filter((id) => take(id))
           set({ basket: get().basket.filter((id) => !taken.includes(id)) })
           return taken.length
+        },
+
+        queueBasket: async () => {
+          const { basket, basketVehicleId, seed } = get()
+          const v = basketVehicleId ? findVehicle(basketVehicleId) : null
+          if (!v || isBusy(v.id) || !needDriver(v)) return
+          const warn = (text: string) => {
+            log({ at: nowInGame(), warn: true, text })
+            set({ notices: [...get().notices, notify(text, 'warn', { kind: 'vehicle', id: v.id })].slice(-NOTICE_LIMIT) })
+          }
+          // Zestaw po kolejce musi pasować do każdego zlecenia (ciągnik nie przepina naczepy po drodze).
+          const startTrailer = get().trailers.find((t) => t.id === queueEnd(v, nowInGame()).trailerId) ?? null
+          const cap = capacityOf(v, startTrailer)
+          const wanted = basket.filter((id) => {
+            const o = orderOf(id)
+            if (o) return o.status === 'accepted'
+            const offer = offerById(seed, id)
+            return !!offer && isOnMarket(offer, nowInGame())
+          })
+          const misfit = wanted.find((id) => cannotCarry(cap, orderOf(id) ?? offerById(seed, id)!))
+          if (misfit) return warn(`${v.name}: nie przewiezie #${(orderOf(misfit) ?? offerById(seed, misfit))?.no} z koszyka, nic nie wzięto`)
+          const ids = wanted.filter((id) => orderOf(id) || take(id))
+          if (!ids.length) return
+          set({ basket: get().basket.filter((id) => !ids.includes(id)) })
+
+          setBusy(v.id, true)
+          try {
+            // Trasy: dojazd od końca poprzedniego zadania do A i A→B (z pamięci, jeśli już były).
+            let pos = queueEnd(v, nowInGame()).pos
+            const routes: { toA: Route; aToB: Route }[] = []
+            for (const id of ids) {
+              const o = orderOf(id)!
+              const toA = samePlace(pos, o.from.pos) ? stayRoute(pos) : await fetchRoute(pos, o.from.pos)
+              let aToB = routeCache.get(id)
+              if (!aToB) {
+                aToB = await fetchRoute(o.from.pos, o.to.pos)
+                routeCache.set(id, aToB)
+              }
+              routes.push({ toA, aToB })
+              pos = o.to.pos
+            }
+            const now = nowInGame()
+            const cur = findVehicle(v.id)
+            if (!cur || !sameStart(v, v.jobs.length, cur, cur.jobs.length, now)) throw new Error('kolejka pojazdu zmieniła się')
+            if (ids.some((id) => orderOf(id)?.status !== 'accepted')) throw new Error('zlecenie zmieniło stan')
+            const onTime = get().departOnTime
+            const jobs = [...cur.jobs]
+            const notes: string[] = []
+            ids.forEach((id, i) => {
+              const o = orderOf(id)!
+              const from = queueEnd({ ...cur, jobs }, now)
+              const phases = orderPhases(from.at, from.pos, o, routeFor(cur, routes[i].toA), routeFor(cur, routes[i].aToB), hosFor({ ...cur, jobs }, from.at), onTime)
+              const job: Job = { kind: 'order', orderId: o.id, endPlaceName: o.to.name, phases, ...(onTime && { departOnTime: true }) }
+              const late = planLateness(o, job)
+              notes.push(`#${o.no}${late.load ? ' (spóźni się na załadunek)' : late.delivery ? ' (spóźni się z rozładunkiem)' : ''}`)
+              jobs.push(job)
+            })
+            set({
+              vehicles: get().vehicles.map((x) => (x.id === cur.id ? { ...cur, jobs } : x)),
+              orders: get().orders.map((o) => (ids.includes(o.id) ? { ...o, status: 'assigned', vehicleId: cur.id } : o)),
+              selection: { kind: 'vehicle', id: cur.id },
+              plan: null,
+            })
+            log({ at: now, warn: notes.some((n) => n.includes('spóźni')), text: `${cur.name}: z koszyka do kolejki ${notes.join(', ')}` })
+          } catch (e) {
+            const nos = ids.map((id) => `#${orderOf(id)?.no}`).join(', ')
+            warn(`${v.name}: nie udało się dodać koszyka do kolejki (${errMsg(e)}), zlecenia ${nos} są przyjęte, przydziel je ręcznie`)
+          } finally {
+            setBusy(v.id, false)
+          }
         },
 
         planVehicle: async (vehicleId) => {

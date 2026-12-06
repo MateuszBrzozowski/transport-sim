@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fmtWeekday, timeRange } from './format'
+import { fmtWeekday, plural, timeRange } from './format'
 
 // Niedziela 6 grudnia 2026, 20:00.
 const NOW = new Date(2026, 11, 6, 20).getTime()
@@ -21,5 +21,12 @@ describe('dzień tygodnia', () => {
   it('skróty od poniedziałku do niedzieli', () => {
     const days = Array.from({ length: 7 }, (_, i) => fmtWeekday(new Date(2026, 10, 30 + i, 12).getTime()))
     expect(days).toEqual(['pon.', 'wt.', 'śr.', 'czw.', 'pt.', 'sob.', 'niedz.'])
+  })
+})
+
+describe('odmiana po liczbie', () => {
+  it('1 zlecenie, 2–4 zlecenia, 5–21 zleceń, 22 zlecenia', () => {
+    const f = (n: number) => plural(n, 'zlecenie', 'zlecenia', 'zleceń')
+    expect([1, 2, 4, 5, 12, 13, 21, 22, 0].map(f)).toEqual(['zlecenie', 'zlecenia', 'zlecenia', 'zleceń', 'zleceń', 'zleceń', 'zleceń', 'zlecenia', 'zleceń'])
   })
 })

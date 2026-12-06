@@ -6,7 +6,7 @@ import { vehicleModel } from '../sim/vehicles'
 import { useGame } from '../store/game'
 import { DataTable, type Column } from './DataTable'
 import { Filters, cargoText, unitText } from './common'
-import { fmtDuration, fmtMoney, fmtWhen, fmtWindow } from './format'
+import { countOf, fmtDuration, fmtMoney, fmtWhen, fmtWindow, plural } from './format'
 
 /** Przycisk „do koszyka” przy ofercie (nic nie bierze z giełdy). */
 export function BasketToggle({ id, label }: { id: string; label?: boolean }) {
@@ -55,7 +55,8 @@ export function BasketTab({ now, onTown }: { now: number; onTown: (town: string)
   const drivers = useGame((s) => s.drivers)
   const vehicleId = useGame((s) => s.basketVehicleId)
   const selection = useGame((s) => s.selection)
-  const { setBasketVehicle, moveInBasket, sortBasket, clearBasket, takeBasket, toggleBasket, selectOffer, selectOrder } = useGame.getState()
+  const queueBusy = useGame((s) => s.queueBusy)
+  const { setBasketVehicle, moveInBasket, sortBasket, clearBasket, takeBasket, queueBasket, toggleBasket, selectOffer, selectOrder } = useGame.getState()
 
   const v = vehicles.find((x) => x.id === vehicleId) ?? null
   const offerOf = (id: string): Offer | null => orders.find((o) => o.id === id) ?? offerById(seed, id)
@@ -78,6 +79,29 @@ export function BasketTab({ now, onTown }: { now: number; onTown: (town: string)
     return { id, offer, step: stepOf(id), state: stateOf(id, offer) }
   })
   const takeable = rows.filter((r) => r.state === 'market').length
+  // Do kolejki: oferty z giełdy i wzięte, jeszcze bez pojazdu.
+  const queueable = rows.filter((r) => r.state === 'market' || (r.state === 'taken' && orders.find((o) => o.id === r.id)?.status === 'accepted'))
+  const busy = !!v && queueBusy.includes(v.id)
+  const problem = chain?.steps.find((s) => s.problem && queueable.some((r) => r.id === s.offer.id))
+  const hasDriver = !!v && drivers.some((d) => d.vehicleId === v.id)
+  const queueBlock = !v
+    ? 'Wybierz pojazd'
+    : !hasDriver
+      ? `${v.name} nie ma kierowcy`
+      : busy
+        ? 'Przeliczam trasy…'
+        : problem
+          ? `#${problem.offer.no}: ${problem.problem}`
+          : !queueable.length
+            ? 'Brak zleceń do dodania'
+            : null
+  const lateCount = chain?.steps.filter((s) => !s.problem && (s.lateLoad || s.lateDelivery) && queueable.some((r) => r.id === s.offer.id)).length ?? 0
+  const queueAll = () => {
+    const late = lateCount ? `
+Uwaga: wg szacunku ${plural(lateCount, 'spóźni', 'spóźnią', 'spóźni')} się ${countOf(lateCount, 'zlecenie', 'zlecenia', 'zleceń')}.` : ''
+    const take = takeable ? `Wziąć z giełdy ${countOf(takeable, 'zlecenie', 'zlecenia', 'zleceń')} i dodać` : 'Dodać'
+    if (confirm(`${take} ${countOf(queueable.length, 'zlecenie', 'zlecenia', 'zleceń')} do kolejki ${v!.name} w tej kolejności?${late}`)) void queueBasket()
+  }
 
   const columns: Column<Row>[] = [
     {
@@ -231,10 +255,18 @@ export function BasketTab({ now, onTown }: { now: number; onTown: (town: string)
         <button
           className="primary"
           disabled={!takeable}
-          onClick={() => confirm(`Wziąć z giełdy ${takeable} zleceń z koszyka?`) && takeBasket()}
-          title="Bierze zlecenia z giełdy; pojazd przydzielasz potem w „Moje zlecenia”"
+          onClick={() => confirm(`Wziąć z giełdy ${countOf(takeable, 'zlecenie', 'zlecenia', 'zleceń')} z koszyka?`) && takeBasket()}
+          title="Bierze zlecenia z giełdy; pojazd przydzielasz potem w „Moje zlecenia” albo drugim przyciskiem"
         >
           Weź wszystkie ({takeable})
+        </button>
+        <button
+          className="primary"
+          disabled={!!queueBlock}
+          onClick={queueAll}
+          title={queueBlock ?? `Bierze z giełdy i dopisuje na koniec kolejki ${v?.name} w kolejności z koszyka (dokładne trasy z serwera)`}
+        >
+          {busy ? 'Dodaję do kolejki…' : `Weź i dodaj do kolejki${v ? ` ${v.name}` : ''} (${queueable.length})`}
         </button>
       </Filters>
       {v && chain && live.length > 0 && <Summary chain={chain} now={now} start={queueEnd(v, now)} vehicleName={`${v.name}: ${vehicleModel(v).name}`} />}

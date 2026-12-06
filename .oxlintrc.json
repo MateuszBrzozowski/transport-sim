@@ -1,3 +1,7 @@
 {
+  "plugins": ["react", "typescript", "unicorn", "oxc"],
+  "rules": {
+    "react/rules-of-hooks": "error"
+  },
   "ignorePatterns": ["node_modules", "dist"]
 }

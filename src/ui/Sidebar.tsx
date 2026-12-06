@@ -153,9 +153,10 @@ function OrderActions({ order, now }: { order: Order; now: number }) {
   const vehicles = useGame((s) => s.vehicles)
   const unassign = useGame((s) => s.unassign)
   const cancel = useGame((s) => s.cancelOrder)
+  // Wszystkie hooki przed wczesnym `return`: inaczej React wywraca całą aplikację, gdy zmieni się `terms.allowed`.
+  const queueBusy = useGame((s) => s.queueBusy)
   const terms = cancelTerms(order, vehicles, now)
   if (!terms.allowed) return null
-  const queueBusy = useGame((s) => s.queueBusy)
   const found = order.status === 'assigned' ? findJob(order, vehicles) : null
   const busy = !!found && queueBusy.includes(found.vehicle.id)
   const onCancel = () => {

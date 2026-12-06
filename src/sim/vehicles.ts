@@ -1,6 +1,7 @@
 import { haversineM } from './geo'
-import { type QueueEnd, queueEnd } from './job'
-import type { LngLat, Order, Route, Trailer, Vehicle } from './types'
+import { planDrive } from './hos'
+import { type QueueEnd, hosAt, queueEnd } from './job'
+import type { Driver, LngLat, Order, Route, Trailer, Vehicle } from './types'
 
 /** Rodzaj zabudowy: decyduje, jaki towar da się przewieźć. Opis w docs/pojazdy.md. */
 export type Body = 'box' | 'tarp' | 'reefer' | 'tipper' | 'hds' | 'tank' | 'silo' | 'lowbed'
@@ -204,22 +205,35 @@ export const estDriveMs = (v: Vehicle, a: LngLat, b: LngLat) => estDriveMsFor(v,
 /** Szacowany czas jazdy pojazdu po drodze długości `meters` (ms). */
 export const estDriveMsFor = (v: Vehicle, meters: number) => (meters / 1000 / EST_KMH) * SPEED_FACTOR[vehicleModel(v).cls] * 3_600_000
 
-/** Wszystkie pojazdy dla zlecenia, także zajęte (zlecenie trafi wtedy do ich kolejki). */
+/** Szacowany czas od startu do końca jazdy `driveMs` z przerwami i odpoczynkami kierowcy. */
+export function estWithRests(v: Vehicle, driver: Driver | null, at: number, driveMs: number): number {
+  if (!driver) return driveMs
+  const { rests } = planDrive(hosAt(driver.hos, v.jobs, at), driveMs)
+  return driveMs + rests.reduce((sum, r) => sum + r.ms, 0)
+}
+
+/**
+ * Wszystkie pojazdy dla zlecenia, także zajęte (zlecenie trafi wtedy do ich kolejki).
+ * Z listą kierowców: pojazd bez kierowcy nie pasuje, a przyjazd uwzględnia przerwy i odpoczynki.
+ */
 export function dispatchOptions(
   order: Pick<Order, 'bodies' | 'weightKg' | 'pallets' | 'from'>,
   vehicles: Vehicle[],
   trailers: Trailer[],
   now: number,
+  drivers: Driver[] | null = null,
 ): DispatchOption[] {
   return vehicles.map((v) => {
     const from = queueEnd(v, now)
     const trailer = trailers.find((t) => t.id === from.trailerId) ?? null
+    const driver = drivers?.find((d) => d.vehicleId === v.id) ?? null
+    const noDriver = drivers && !driver ? 'brak kierowcy' : null
     return {
       vehicleId: v.id,
       trailerId: from.trailerId,
-      problem: cannotCarry(capacityOf(v, trailer), order),
+      problem: noDriver ?? cannotCarry(capacityOf(v, trailer), order),
       from,
-      estArrival: from.at + estDriveMs(v, from.pos, order.from.pos),
+      estArrival: from.at + estWithRests(v, driver, from.at, estDriveMs(v, from.pos, order.from.pos)),
     }
   })
 }
@@ -234,16 +248,18 @@ export interface SwapOption {
   estMs: number
 }
 
-/** Ciągniki bez zadań, których obecny zestaw nie pasuje, z wolnymi naczepami, które pasują. */
+/** Ciągniki bez zadań (i z kierowcą, gdy podano kierowców), których obecny zestaw nie pasuje, z wolnymi naczepami, które pasują. */
 export function swapOptions(
   order: Pick<Order, 'bodies' | 'weightKg' | 'pallets'>,
   vehicles: Vehicle[],
   trailers: Trailer[],
+  drivers: Driver[] | null = null,
 ): SwapOption[] {
   const fitting = trailers.filter((t) => isTrailerFree(t, vehicles) && !cannotCarry(trailerModel(t).capacity, order))
   const options: SwapOption[] = []
   for (const v of vehicles) {
     if (!isIdleTractor(v)) continue
+    if (drivers && !drivers.some((d) => d.vehicleId === v.id)) continue
     const own = trailers.find((t) => t.id === v.trailerId) ?? null
     if (!cannotCarry(capacityOf(v, own), order)) continue
     for (const t of fitting) {

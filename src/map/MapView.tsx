@@ -264,12 +264,12 @@ function syncStatic(map: MlMap) {
     fc(
       vehicles.flatMap((v) =>
         v.jobs.flatMap((job) =>
-          job.phases.flatMap((p, i) =>
+          job.phases.flatMap((p) =>
             p.kind === 'drive' && p.endAt > now
               ? [
                   lineF(p.route.coords, {
                     selected: v.id === selectedVehicleId || (!!job.orderId && job.orderId === selectedId),
-                    color: job.kind === 'order' && i === 0 ? COLORS.approach : COLORS.drive,
+                    color: job.kind === 'order' && p === job.phases.find((x) => x.kind === 'drive') ? COLORS.approach : COLORS.drive,
                   }),
                 ]
               : [],
@@ -382,6 +382,7 @@ function addIcons(map: MlMap) {
   draw('truck-work', COLORS.work, 'dot')
   draw('truck-free', COLORS.free, 'dot')
   draw('truck-wait', COLORS.wait, 'dot')
+  draw('truck-rest', COLORS.rest, 'dot')
   draw('truck-base', COLORS.base, 'dot')
   draw('base', COLORS.base, 'house')
 }

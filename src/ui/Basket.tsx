@@ -1,5 +1,5 @@
 import { type Chain, type ChainStep, planChain } from '../sim/chain'
-import { queueEnd } from '../sim/job'
+import { hosAt, queueEnd } from '../sim/job'
 import { isOnMarket, offerById } from '../sim/market'
 import type { Offer } from '../sim/types'
 import { vehicleModel } from '../sim/vehicles'
@@ -52,6 +52,7 @@ export function BasketTab({ now, onTown }: { now: number; onTown: (town: string)
   const orders = useGame((s) => s.orders)
   const vehicles = useGame((s) => s.vehicles)
   const trailers = useGame((s) => s.trailers)
+  const drivers = useGame((s) => s.drivers)
   const vehicleId = useGame((s) => s.basketVehicleId)
   const selection = useGame((s) => s.selection)
   const { setBasketVehicle, moveInBasket, sortBasket, clearBasket, takeBasket, toggleBasket, selectOffer, selectOrder } = useGame.getState()
@@ -67,7 +68,9 @@ export function BasketTab({ now, onTown }: { now: number; onTown: (town: string)
   if (v) {
     const start = queueEnd(v, now)
     const trailer = trailers.find((t) => t.id === start.trailerId) ?? null
-    chain = planChain(v, trailer, start, live.map((x) => x.offer!))
+    const driver = drivers.find((d) => d.vehicleId === v.id)
+    const hos = driver ? hosAt(driver.hos, v.jobs, start.at) : null
+    chain = planChain(v, trailer, start, live.map((x) => x.offer!), hos)
   }
   const stepOf = (id: string) => chain?.steps.find((s) => s.offer.id === id) ?? null
   const rows: Row[] = basket.map((id) => {
@@ -132,6 +135,7 @@ export function BasketTab({ now, onTown }: { now: number; onTown: (town: string)
           <span className={s.lateLoad ? 'error' : ''}>
             ≈ {fmtWhen(s.loadStart, now)}
             {s.waitMs > 10 * 60_000 && <div className="sub">czeka {fmtDuration(s.waitMs / 1000)}</div>}
+            {s.restMs > 0 && <div className="sub">przerwy kierowcy {fmtDuration(s.restMs / 1000)}</div>}
             {s.lateLoad && <div className="sub">po oknie</div>}
           </span>
         )

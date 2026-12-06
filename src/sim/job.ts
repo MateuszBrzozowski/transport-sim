@@ -1,36 +1,150 @@
+import { type Activity, type Hos, REST_NAMES, type RestKind, advance, idleUntil, planDrive, restBeforeWork, restLength } from './hos'
 import { bearingBetween, poseAt } from './movement'
-import type { Job, LngLat, Phase, Route, Vehicle } from './types'
+import type { DriveRest, Job, LngLat, Phase, Route, Vehicle } from './types'
 
 export type Leg =
   | { kind: 'drive'; label: string; route: Route }
   | { kind: 'load' | 'unload'; label: string; durationS: number }
-  /** Czekanie do chwili `until`; pomijane, gdy pojazd jest na miejscu później. */
-  | { kind: 'wait'; label: string; until: number }
+  /** Czekanie do chwili `until`; pomijane, gdy pojazd jest na miejscu później. `depart` = postój przed wyjazdem. */
+  | { kind: 'wait'; label: string; until: number; depart?: boolean }
 
-/** Układa etapy jeden po drugim, zaczynając od `startAt`. */
-export function buildPhases(startAt: number, start: LngLat, legs: Leg[]): Phase[] {
+/**
+ * Układa etapy jeden po drugim, zaczynając od `startAt`.
+ * Z czasem pracy kierowcy (`hos`, stan nie później niż `startAt`) wstawia przerwy i odpoczynki:
+ * w środku jazdy (`rests`) albo jako osobny etap przed załadunkiem i rozładunkiem.
+ */
+export function buildPhases(startAt: number, start: LngLat, legs: Leg[], hos: Hos | null = null): Phase[] {
   let t = startAt
   let pos = start
+  let h = hos && idleUntil(hos, startAt)
   const phases: Phase[] = []
   for (const leg of legs) {
     if (leg.kind === 'drive') {
-      const phase: Phase = { ...leg, startAt: t, endAt: t + leg.route.durationS * 1000 }
+      const driveMs = leg.route.durationS * 1000
+      let rests: DriveRest[] | undefined
+      if (h) {
+        const plan = planDrive(h, driveMs)
+        h = plan.end
+        if (plan.rests.length) rests = plan.rests.map((r) => ({ atS: r.atMs / 1000, ms: r.ms, kind: r.kind }))
+      }
+      const restMs = rests?.reduce((sum, r) => sum + r.ms, 0) ?? 0
+      const phase: Phase = { ...leg, startAt: t, endAt: t + driveMs + restMs, ...(rests && { rests }) }
       t = phase.endAt
       pos = leg.route.coords[leg.route.coords.length - 1]
       phases.push(phase)
     } else if (leg.kind === 'wait') {
       if (leg.until <= t) continue
-      phases.push({ kind: 'wait', label: leg.label, pos, startAt: t, endAt: leg.until })
+      phases.push({ kind: 'wait', label: leg.label, pos, startAt: t, endAt: leg.until, ...(leg.depart && { depart: true }) })
       t = leg.until
+      if (h) h = idleUntil(h, t)
     } else {
-      phases.push({ kind: leg.kind, label: leg.label, pos, startAt: t, endAt: t + leg.durationS * 1000 })
-      t += leg.durationS * 1000
+      const workMs = leg.durationS * 1000
+      const need = h && restBeforeWork(h, workMs)
+      if (h && need) {
+        const ms = restLength(h, need)
+        phases.push({ kind: 'rest', rest: need, label: restLabel(need), pos, startAt: t, endAt: t + ms })
+        t += ms
+        h = advance(h, ms, 'idle')
+      }
+      phases.push({ kind: leg.kind, label: leg.label, pos, startAt: t, endAt: t + workMs })
+      t += workMs
+      if (h) h = advance(h, workMs, 'work')
     }
   }
   return phases
 }
 
+export const restLabel = (kind: RestKind) => REST_NAMES[kind]
+
+/** Odcinek czasu z rodzajem zajęcia kierowcy. */
+export interface Span {
+  from: number
+  to: number
+  act: Activity
+}
+
+/** Co kierowca robi w etapie: odcinki jazdy, pracy i postoju. */
+export function phaseSpans(p: Phase): Span[] {
+  if (p.kind === 'load' || p.kind === 'unload') return [{ from: p.startAt, to: p.endAt, act: 'work' }]
+  if (p.kind !== 'drive') return [{ from: p.startAt, to: p.endAt, act: 'idle' }]
+  const spans: Span[] = []
+  let t = p.startAt
+  let s = 0
+  for (const r of p.rests ?? []) {
+    const d = (r.atS - s) * 1000
+    if (d > 0) spans.push({ from: t, to: t + d, act: 'drive' })
+    t += d
+    spans.push({ from: t, to: t + r.ms, act: 'idle' })
+    t += r.ms
+    s = r.atS
+  }
+  if (p.endAt > t) spans.push({ from: t, to: p.endAt, act: 'drive' })
+  return spans
+}
+
+/**
+ * Czas pracy kierowcy w chwili `t`: stan zapisany `h` plus zadania pojazdu do `t`.
+ * Bierze tylko to, co jest po `h.at`, więc zadania już wliczone nie liczą się drugi raz.
+ */
+export function hosAt(h: Hos, jobs: Job[], t: number): Hos {
+  let cur = h
+  for (const job of jobs) {
+    for (const phase of job.phases) {
+      if (phase.endAt <= cur.at) continue
+      if (phase.startAt >= t) return idleUntil(cur, t)
+      for (const span of phaseSpans(phase)) {
+        const from = Math.max(span.from, cur.at)
+        const to = Math.min(span.to, t)
+        if (to <= from) continue
+        cur = advance(idleUntil(cur, from), to - from, span.act)
+      }
+    }
+  }
+  return idleUntil(cur, t)
+}
+
+/** Sekundy jazdy po trasie w chwili `now` (postoje w środku jazdy nie przesuwają pojazdu). */
+export function driveElapsedS(p: Extract<Phase, { kind: 'drive' }>, now: number): number {
+  let t = p.startAt
+  let s = 0
+  for (const r of p.rests ?? []) {
+    const restStart = t + (r.atS - s) * 1000
+    if (now < restStart) return s + (now - t) / 1000
+    if (now < restStart + r.ms) return r.atS
+    t = restStart + r.ms
+    s = r.atS
+  }
+  return Math.min(p.route.durationS, s + Math.max(0, now - t) / 1000)
+}
+
+/** Postój kierowcy trwający w chwili `now` w środku jazdy, albo null. */
+export function driveRestAt(p: Extract<Phase, { kind: 'drive' }>, now: number): DriveRest | null {
+  let t = p.startAt
+  let s = 0
+  for (const r of p.rests ?? []) {
+    const restStart = t + (r.atS - s) * 1000
+    if (now < restStart) return null
+    if (now < restStart + r.ms) return r
+    t = restStart + r.ms
+    s = r.atS
+  }
+  return null
+}
+
 export const jobStartsAt = (job: Job) => job.phases[0].startAt
+
+/** Kiedy pojazd naprawdę rusza (po postoju przed wyjazdem). Do tej chwili zadanie jest tylko zaplanowane. */
+export function jobDepartsAt(job: Job): number {
+  const first = job.phases[0]
+  return first.kind === 'wait' && first.depart ? first.endAt : first.startAt
+}
+
+/** Pierwsza jazda zadania (dojazd). */
+export function firstDrive(job: Pick<Job, 'phases'>): Extract<Phase, { kind: 'drive' }> {
+  const p = job.phases.find((x) => x.kind === 'drive')
+  if (p?.kind !== 'drive') throw new Error('Zadanie bez jazdy')
+  return p
+}
 export const jobEndsAt = (job: Job) => job.phases[job.phases.length - 1].endAt
 
 /** Indeks trwającego etapu; po zakończeniu zadania — ostatni. */
@@ -85,7 +199,7 @@ export function currentJob(v: Vehicle, now: number): Job | null {
   return v.jobs.find((j) => now < jobEndsAt(j)) ?? v.jobs[v.jobs.length - 1]
 }
 
-export type VehicleMode = 'base' | 'free' | 'drive' | 'work' | 'wait'
+export type VehicleMode = 'base' | 'free' | 'drive' | 'work' | 'wait' | 'rest'
 
 export interface VehicleView {
   pos: LngLat
@@ -123,7 +237,9 @@ export function vehicleView(v: Vehicle, now: number): VehicleView {
   const base = { job, phaseIndex, phaseProgress, jobProgress, label: phase.label }
 
   if (phase.kind === 'drive') {
-    const pose = poseAt(phase.route, (now - phase.startAt) / 1000)
+    const pose = poseAt(phase.route, driveElapsedS(phase, now))
+    const rest = driveRestAt(phase, now)
+    if (rest) return { ...base, label: `${restLabel(rest.kind)} (${phase.label})`, pos: pose.pos, bearing: pose.bearing, mode: 'rest' }
     return { ...base, pos: pose.pos, bearing: pose.bearing, mode: 'drive' }
   }
   const prev = job.phases.slice(0, phaseIndex).findLast((p) => p.kind === 'drive')
@@ -131,7 +247,21 @@ export function vehicleView(v: Vehicle, now: number): VehicleView {
     prev?.kind === 'drive' && prev.route.coords.length > 1
       ? bearingBetween(prev.route.coords[prev.route.coords.length - 2], prev.route.coords[prev.route.coords.length - 1])
       : 0
-  return { ...base, pos: phase.pos, bearing, mode: phase.kind === 'wait' ? 'wait' : 'work' }
+  // Postój przed wyjazdem w bazie: pojazd po prostu stoi w bazie.
+  if (phase.kind === 'wait' && phase.depart && job === v.jobs[0] && v.atBase) {
+    return { ...base, label: `W bazie, wyjazd ${fmtClock(phase.endAt)}`, pos: phase.pos, bearing: 0, mode: 'base' }
+  }
+  const mode: VehicleMode = phase.kind === 'wait' ? 'wait' : phase.kind === 'rest' ? 'rest' : 'work'
+  return { ...base, pos: phase.pos, bearing, mode }
+}
+
+/** Czy pojazd jest w bazie w chwili `t` (z jego kolejki zadań; do diet kierowców). */
+export function atBaseAt(v: Vehicle, t: number): boolean {
+  const job = v.jobs.find((j) => t < jobEndsAt(j))
+  if (!job) return v.jobs.length ? jobEndsAtBase(v.jobs[v.jobs.length - 1]) : v.atBase
+  if (t >= jobDepartsAt(job)) return false
+  const i = v.jobs.indexOf(job)
+  return i === 0 ? v.atBase : jobEndsAtBase(v.jobs[i - 1])
 }
 
 /**
@@ -148,7 +278,7 @@ export function cutQueue(
   const removed = v.jobs.slice(jobIndex)
   const releasedOrderIds = removed.flatMap((j) => (j.orderId ? [j.orderId] : []))
   const kept = v.jobs.slice(0, jobIndex)
-  const startedJob = removed[0] && now >= jobStartsAt(removed[0]) ? removed[0] : null
+  const startedJob = removed[0] && now >= jobDepartsAt(removed[0]) ? removed[0] : null
   if (!startedJob) return { vehicle: { ...v, jobs: kept }, releasedOrderIds }
   const pos = vehicleView({ ...v, jobs: [startedJob] }, now).pos
   return {
@@ -156,5 +286,8 @@ export function cutQueue(
     releasedOrderIds,
   }
 }
+
+const CLOCK = new Intl.DateTimeFormat('pl-PL', { hour: '2-digit', minute: '2-digit' })
+const fmtClock = (ms: number) => CLOCK.format(ms)
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x))

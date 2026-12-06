@@ -1,8 +1,8 @@
 import { type ReactNode, useState } from 'react'
 import { cancelTerms, findJob, lateness, orderStage, planLateness } from '../sim/contract'
-import { buildPhases, jobEndsAt, queueEnd, vehicleView } from '../sim/job'
+import { hosAt, jobDepartsAt, jobEndsAt, queueEnd, vehicleView } from '../sim/job'
 import { REACH_NAMES, isOnMarket, offerById } from '../sim/market'
-import { firstMovable, orderLegs } from '../sim/queue'
+import { ARRIVE_EARLY_MS, firstMovable, orderPhases } from '../sim/queue'
 import type { Job, Offer, Order, Phase, Trailer, Vehicle } from '../sim/types'
 import {
   CLASS_NAMES,
@@ -19,6 +19,7 @@ import {
 } from '../sim/vehicles'
 import { useGame, useGameNow } from '../store/game'
 import { BasketToggle } from './Basket'
+import { DriverDetails, PhaseRests, VehicleDriver } from './Drivers'
 import { LateBadges, StageBadge, bodiesText, capText, cargoText, trailerCapText, trailerStatus, unitText } from './common'
 import { fmtDateTime, fmtDuration, fmtKm, fmtMoney, fmtRate, fmtTime, fmtWhen, fmtWindow } from './format'
 import { cancelPenalty, fuelFor, fuelL100, isFlatPrice, jobFuel, jobLatePenalty } from '../sim/money'
@@ -31,6 +32,7 @@ export function Sidebar() {
       {selection?.kind === 'order' && <OrderDetails id={selection.id} />}
       {selection?.kind === 'vehicle' && <VehicleDetails id={selection.id} />}
       {selection?.kind === 'trailer' && <TrailerDetails id={selection.id} />}
+      {selection?.kind === 'driver' && <DriverDetails id={selection.id} />}
       {selection?.kind === 'base' && <BaseDetails />}
       {!selection && <p className="hint">Wybierz ofertę z giełdy, swoje zlecenie albo pojazd.</p>}
       <EventLog />
@@ -82,12 +84,13 @@ function OfferDetails({ id }: { id: string }) {
   const mine = useGame((s) => s.orders.find((o) => o.id === id))
   const vehicles = useGame((s) => s.vehicles)
   const trailers = useGame((s) => s.trailers)
+  const drivers = useGame((s) => s.drivers)
   const take = useGame((s) => s.takeOffer)
   const offer = offerById(seed, id)
   if (mine) return <OrderDetails id={id} />
   if (!offer) return null
   const onMarket = isOnMarket(offer, now)
-  const fitting = dispatchOptions(offer, vehicles, trailers, now).filter((x) => !x.problem)
+  const fitting = dispatchOptions(offer, vehicles, trailers, now, drivers).filter((x) => !x.problem)
   const names = [...new Set(fitting.map((x) => vehicles.find((v) => v.id === x.vehicleId)!.name))]
 
   return (
@@ -132,7 +135,11 @@ function OrderDetails({ id }: { id: string }) {
         <>
           <h3>
             {found.vehicle.name}
-            {found.jobIndex > 0 && <span className="muted"> · w kolejce, start {fmtWhen(found.job.phases[0].startAt, now)}</span>}
+            {now < jobDepartsAt(found.job) && (
+              <span className="muted">
+                {found.jobIndex > 0 && ' · w kolejce'} · wyjazd {fmtWhen(jobDepartsAt(found.job), now)}
+              </span>
+            )}
           </h3>
           <PhaseList phases={found.job.phases} now={now} />
         </>
@@ -190,14 +197,17 @@ function OrderActions({ order, now }: { order: Order; now: number }) {
 function Assign({ order, now }: { order: Order; now: number }) {
   const vehicles = useGame((s) => s.vehicles)
   const trailers = useGame((s) => s.trailers)
+  const drivers = useGame((s) => s.drivers)
   const plan = useGame((s) => s.plan)
   const queueBusy = useGame((s) => s.queueBusy)
   const planVehicle = useGame((s) => s.planVehicle)
   const confirmPlan = useGame((s) => s.confirmPlan)
+  const onTime = useGame((s) => s.departOnTime)
+  const setOnTime = useGame((s) => s.setDepartOnTime)
   const aToB = plan?.orderId === order.id ? plan.aToB : null
   const toA = plan?.orderId === order.id ? plan.toA : null
 
-  const options = dispatchOptions(order, vehicles, trailers, now)
+  const options = dispatchOptions(order, vehicles, trailers, now, drivers)
     .map((opt) => ({ ...opt, v: vehicles.find((x) => x.id === opt.vehicleId)!, t: trailers.find((x) => x.id === opt.trailerId) ?? null }))
     .sort((x, y) => x.estArrival - y.estArrival)
   const fits = options.filter((o) => !o.problem)
@@ -206,13 +216,23 @@ function Assign({ order, now }: { order: Order; now: number }) {
   const estFuel = (v: Vehicle, from: { pos: [number, number]; trailerId: string | null }) =>
     fuelFor(v, !!from.trailerId, estRoadM(from.pos, order.from.pos) + abM).cost
   const misfits = options.filter((o) => o.problem)
-  const swaps = swapOptions(order, vehicles, trailers)
+  const swaps = swapOptions(order, vehicles, trailers, drivers)
   const planned = vehicles.find((x) => x.id === plan?.vehicleId)
-  let preview: { phases: Phase[]; job: Job } | null = null
+  let preview: { phases: Phase[]; job: Job; early: boolean } | null = null
   if (planned && toA?.status === 'ready' && aToB?.status === 'ready') {
     const from = queueEnd(planned, now)
-    const phases = buildPhases(from.at, from.pos, orderLegs(order, routeFor(planned, toA.value), routeFor(planned, aToB.value)))
-    preview = { phases, job: { kind: 'order', orderId: order.id, phases, endPlaceName: order.to.name } }
+    const driver = drivers.find((d) => d.vehicleId === planned.id)
+    const hos = driver ? hosAt(driver.hos, planned.jobs, from.at) : null
+    const legs = [from.at, from.pos, order, routeFor(planned, toA.value), routeFor(planned, aToB.value), hos] as const
+    const phases = orderPhases(...legs, onTime)
+    // Czy wyjazd od razu oznacza czekanie pod załadunkiem (wtedy jest sens wybierać).
+    const direct = onTime ? orderPhases(...legs, false) : phases
+    const arrive = direct.find((p) => p.kind === 'drive')!.endAt
+    preview = {
+      phases,
+      job: { kind: 'order', orderId: order.id, phases, endPlaceName: order.to.name },
+      early: arrive < order.loadFrom - ARRIVE_EARLY_MS,
+    }
   }
   const late = preview ? planLateness(order, preview.job) : null
   // Ciągnik jedzie z naczepą, którą będzie miał po kolejce.
@@ -224,7 +244,8 @@ function Assign({ order, now }: { order: Order; now: number }) {
       <h3>Przydziel pojazd</h3>
       <p className="hint">
         Pojazdy w obecnym zestawie, także zajęte: zlecenie trafi na koniec ich kolejki (kolejność zmienisz w panelu pojazdu).
-        Kolejność listy: szacowany przyjazd na załadunek (z odległości w linii prostej, dokładny czas po wybraniu).
+        Kolejność listy: szacowany przyjazd na załadunek (z odległości w linii prostej i z przerwami kierowcy, dokładny czas po
+        wybraniu).
       </p>
       {fits.length === 0 && <p className="hint">Żaden pojazd w obecnym zestawie nie pasuje.</p>}
       <ul className="list">
@@ -285,6 +306,24 @@ function Assign({ order, now }: { order: Order; now: number }) {
       {preview && late && (
         <>
           <h3>Plan</h3>
+          {preview.early && (
+            <div className="depart">
+              <span>Wyjazd:</span>
+              <label>
+                <input type="radio" checked={!onTime} onChange={() => setOnTime(false)} /> od razu
+              </label>
+              <label>
+                <input type="radio" checked={onTime} onChange={() => setOnTime(true)} /> tak, żeby zdążyć (na miejscu {ARRIVE_EARLY_MS / 60_000} min przed
+                oknem)
+              </label>
+            </div>
+          )}
+          {preview.early && onTime && (
+            <p className="muted">
+              Wyjazd {fmtWhen(jobDepartsAt(preview.job), now)}, do tego czasu {planned!.jobs.length ? 'stoi po poprzednim zadaniu' : 'stoi na miejscu'} (kierowca
+              odpoczywa).
+            </p>
+          )}
           <PhaseList phases={preview.phases} now={now} preview />
           {fuel && (
             <dl>
@@ -402,6 +441,7 @@ function PhaseList({ phases, now, preview }: { phases: Phase[]; now: number; pre
             <span className="muted">
               {p.kind === 'drive' && `${fmtKm(p.route.distanceM)}, `}
               {i === current ? `zostało ${fmtDuration((p.endAt - now) / 1000)}` : `${fmtDuration((p.endAt - p.startAt) / 1000)} · do ${fmtTime(p.endAt)}`}
+              <PhaseRests p={p} />
             </span>
           </li>
         )
@@ -445,6 +485,7 @@ function VehicleDetails({ id }: { id: string }) {
       {v.jobs.length === 0 && <p className="hint">Wybierz zlecenie w „Moje zlecenia”, żeby przydzielić pojazd.</p>}
       {vehicleModel(v).cls === 'tractor' && <TrailerPicker v={v} />}
       <ReturnToBase v={v} now={now} />
+      <VehicleDriver v={v} now={now} />
     </section>
   )
 }
@@ -526,7 +567,7 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
                 </>
               ) : (
                 <p className="muted">
-                  start {fmtWhen(j.phases[0].startAt, now)}
+                  wyjazd {fmtWhen(jobDepartsAt(j), now)}
                   {load && ` · załadunek ${fmtWhen(load.startAt, now)}`} · koniec {fmtWhen(jobEndsAt(j), now)}
                 </p>
               )}

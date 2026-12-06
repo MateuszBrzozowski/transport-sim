@@ -12,6 +12,7 @@ import { useGame, useGameNow } from '../store/game'
 import { DataTable, type Column } from './DataTable'
 import { Filters, LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, trailerCapText, trailerStatus, useMarket } from './common'
 import { BasketTab, BasketToggle, TownLink } from './Basket'
+import { DriversTab } from './Drivers'
 import { fmtDuration, fmtMoney, fmtRate, fmtTons, fmtWhen, fmtWindow } from './format'
 
 type Tab = 'market' | 'basket' | 'orders' | 'fleet' | 'finance'
@@ -436,9 +437,10 @@ function OrdersTab({ now, onTown }: { now: number; onTown: (town: string) => voi
 }
 
 function FleetTab() {
-  const [sub, setSub] = useState<'vehicles' | 'trailers'>('vehicles')
+  const [sub, setSub] = useState<'vehicles' | 'trailers' | 'drivers'>('vehicles')
   const trailers = useGame((s) => s.trailers)
   const vehicles = useGame((s) => s.vehicles)
+  const drivers = useGame((s) => s.drivers)
   return (
     <>
       <Filters>
@@ -449,9 +451,14 @@ function FleetTab() {
           <button className={sub === 'trailers' ? 'active' : ''} onClick={() => setSub('trailers')}>
             Naczepy <span className="count">{trailers.length}</span>
           </button>
+          <button className={sub === 'drivers' ? 'active' : ''} onClick={() => setSub('drivers')}>
+            Kierowcy <span className="count">{drivers.length}</span>
+          </button>
         </div>
       </Filters>
-      {sub === 'vehicles' ? <VehiclesTable /> : <TrailersTable />}
+      {sub === 'vehicles' && <VehiclesTable />}
+      {sub === 'trailers' && <TrailersTable />}
+      {sub === 'drivers' && <DriversTab />}
     </>
   )
 }
@@ -463,6 +470,7 @@ function VehiclesTable() {
   const selection = useGame((s) => s.selection)
   const select = useGame((s) => s.selectVehicle)
   const selectTrailer = useGame((s) => s.selectTrailer)
+  const drivers = useGame((s) => s.drivers)
   const trailerOf = (v: Vehicle) => trailers.find((t) => t.id === v.trailerId) ?? null
 
   const columns: Column<Vehicle>[] = [
@@ -499,6 +507,12 @@ function VehiclesTable() {
       sort: (v) => trailerOf(v)?.name ?? '',
     },
     { key: 'cap', label: 'Zabudowa i ładowność', render: (v) => capText(v, trailerOf(v)) },
+    {
+      key: 'driver',
+      label: 'Kierowca',
+      render: (v) => drivers.find((d) => d.vehicleId === v.id)?.name ?? <span className="error">brak</span>,
+      sort: (v) => drivers.find((d) => d.vehicleId === v.id)?.name ?? '',
+    },
     {
       key: 'status',
       label: 'Teraz',
@@ -565,6 +579,7 @@ function FinanceTab({ now }: { now: number }) {
   const balance = useGame((s) => s.balance)
   const vehicles = useGame((s) => s.vehicles)
   const trailers = useGame((s) => s.trailers)
+  const drivers = useGame((s) => s.drivers)
   const midnight = new Date(now).setHours(0, 0, 0, 0)
   const today = ledgerSums(ledger, midnight)
   const columns: Column<LedgerEntry>[] = [
@@ -591,18 +606,23 @@ function FinanceTab({ now }: { now: number }) {
         {tile('Saldo', balance, false)}
         {tile('Dziś: przychody', today.income)}
         {tile('Dziś: paliwo', today.fuel)}
+        {tile('Dziś: kierowcy', today.staff)}
         {tile('Dziś: kary', today.penalty)}
         {tile('Dziś: wynik', today.total)}
         <div>
           <span>Koszty stałe floty</span>
           <strong>{fmtMoney(fleetDailyCost(vehicles, trailers))} / dobę</strong>
         </div>
+        <div>
+          <span>Pensje kierowców</span>
+          <strong>{fmtMoney(drivers.reduce((sum, d) => sum + d.wageDay, 0))} / dobę</strong>
+        </div>
       </div>
       <DataTable
         rows={ledger}
         columns={columns}
         rowKey={(e) => `${e.at}-${e.kind}-${e.text}-${e.amount}`}
-        empty="Brak operacji. Pierwsze wpływy po dostarczeniu zlecenia, koszty stałe o północy."
+        empty="Brak operacji. Pierwsze wpływy po dostarczeniu zlecenia, koszty stałe i pensje o północy."
       />
     </>
   )

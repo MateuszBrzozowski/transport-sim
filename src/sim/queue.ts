@@ -1,6 +1,7 @@
-import { type Leg, buildPhases, jobStartsAt, phaseEndPos, queueEnd } from './job'
+import type { Hos } from './hos'
+import { type Leg, buildPhases, firstDrive, hosAt, jobDepartsAt, phaseEndPos, queueEnd } from './job'
 import { haversineM } from './geo'
-import type { Job, LngLat, Order, Route, Vehicle } from './types'
+import type { Job, LngLat, Order, Phase, Route, Vehicle } from './types'
 
 /**
  * Kolejka zadań pojazdu: zmiana kolejności i zdejmowanie pojedynczych zadań.
@@ -23,6 +24,40 @@ export function orderLegs(o: OrderTimes, toA: Route, aToB: Route): Leg[] {
   ]
 }
 
+/** Wyjazd „na czas”: pojazd chce być na załadunku tyle przed początkiem okna. */
+export const ARRIVE_EARLY_MS = 30 * 60_000
+
+/**
+ * Etapy zlecenia od chwili `startAt`. Z `onTime` pojazd najpierw stoi, a rusza tak,
+ * żeby być na załadunku `ARRIVE_EARLY_MS` przed oknem (z przerwami kierowcy w drodze).
+ * Gdy i tak by nie zdążył, rusza od razu.
+ */
+export function orderPhases(
+  startAt: number,
+  start: LngLat,
+  o: OrderTimes,
+  toA: Route,
+  aToB: Route,
+  hos: Hos | null,
+  onTime: boolean,
+): Phase[] {
+  const legs = orderLegs(o, toA, aToB)
+  const direct = buildPhases(startAt, start, legs, hos)
+  const target = o.loadFrom - ARRIVE_EARLY_MS
+  const early = target - firstDrive({ phases: direct }).endAt
+  if (!onTime || early <= 0) return direct
+  // Przerwy kierowcy zależą od chwili wyjazdu, więc poprawiamy ją kilka razy.
+  let depart = startAt + early
+  let phases = direct
+  for (let i = 0; i < 5; i++) {
+    phases = buildPhases(startAt, start, [{ kind: 'wait', label: `Postój przed wyjazdem do: ${o.from.name}`, until: depart, depart: true }, ...legs], hos)
+    const over = firstDrive({ phases }).endAt - target
+    if (over <= 0 || depart <= startAt) return phases
+    depart = Math.max(startAt, depart - over)
+  }
+  return phases
+}
+
 /**
  * Indeks pierwszego zadania, które można przestawiać i zdejmować bez zatrzymywania pojazdu:
  * od niego do końca kolejki są tylko niezaczęte zlecenia i powroty do bazy.
@@ -31,7 +66,7 @@ export function firstMovable(v: Vehicle, now: number): number {
   let i = v.jobs.length
   for (let k = v.jobs.length - 1; k >= 0; k--) {
     const j = v.jobs[k]
-    if (j.kind === 'trailer' || now >= jobStartsAt(j)) break
+    if (j.kind === 'trailer' || now >= jobDepartsAt(j)) break
     i = k
   }
   return i
@@ -39,13 +74,12 @@ export function firstMovable(v: Vehicle, now: number): number {
 
 /** Dokąd prowadzi dojazd zadania (pierwsza jazda). */
 export function approachTarget(job: Job): LngLat {
-  return phaseEndPos(job.phases[0])
+  return phaseEndPos(firstDrive(job))
 }
 
 /** Dotychczasowy dojazd zadania, już przeliczony dla pojazdu. */
 function approachRoute(job: Job): Route | null {
-  const p = job.phases[0]
-  return p.kind === 'drive' ? p.route : null
+  return firstDrive(job).route
 }
 
 /** Trasa A→B zlecenia (druga jazda), już przeliczona dla pojazdu. */
@@ -86,19 +120,20 @@ export function approachNeeds(v: Vehicle, keep: number, tail: Job[], now: number
   })
 }
 
-/** Zadanie ułożone od nowa od chwili `startAt`, z dojazdem `approach` (już dla pojazdu). */
-export function retimeJob(job: Job, startAt: number, approach: Route, order: OrderTimes | null): Job {
+/** Zadanie ułożone od nowa od chwili `startAt`, z dojazdem `approach` (już dla pojazdu) i czasem pracy kierowcy `hos`. */
+export function retimeJob(job: Job, startAt: number, approach: Route, order: OrderTimes | null, hos: Hos | null = null): Job {
   const start = approach.coords[0]
   if (job.kind === 'order') {
     if (!order) throw new Error('Brak zlecenia dla zadania')
-    return { ...job, phases: buildPhases(startAt, start, orderLegs(order, approach, transportRoute(job))) }
+    return { ...job, phases: orderPhases(startAt, start, order, approach, transportRoute(job), hos, !!job.departOnTime) }
   }
-  return { ...job, phases: buildPhases(startAt, start, [{ kind: 'drive', label: job.phases[0].label, route: approach }]) }
+  return { ...job, phases: buildPhases(startAt, start, [{ kind: 'drive', label: firstDrive(job).label, route: approach }], hos) }
 }
 
 /**
  * Kolejka pojazdu: pierwsze `keep` zadań bez zmian, potem `tail` ułożone od nowa jedno po drugim.
  * `approaches[i]` to dojazd zadania `tail[i]` (już dla pojazdu), zgodny z `approachNeeds`.
+ * `hos` to zapisany czas pracy kierowcy pojazdu (null = bez przerw i odpoczynków).
  */
 export function rebuildQueue(
   v: Vehicle,
@@ -107,12 +142,14 @@ export function rebuildQueue(
   approaches: Route[],
   orderOf: (id: string) => OrderTimes | null,
   now: number,
+  hos: Hos | null = null,
 ): Job[] {
   const jobs = v.jobs.slice(0, keep)
   for (let i = 0; i < tail.length; i++) {
     const at = queueEnd({ ...v, jobs }, now).at
     const job = tail[i]
-    jobs.push(retimeJob(job, at, approaches[i], job.orderId ? orderOf(job.orderId) : null))
+    const h = hos && hosAt(hos, jobs, at)
+    jobs.push(retimeJob(job, at, approaches[i], job.orderId ? orderOf(job.orderId) : null, h))
   }
   return jobs
 }

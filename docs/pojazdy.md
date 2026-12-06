@@ -55,7 +55,7 @@ Wartości są orientacyjne (realia rynku PL), do strojenia w trakcie gry.
 - **Zlecenie wymaga konkretnej zabudowy i ma masę lub liczbę palet.** Pojazd (albo zestaw) musi pasować zabudową i ładownością. Towar w generatorze określa zabudowę i zakres tonażu.
 - **Prędkość:** czas z OSRM (profil osobowy) mnożony przez mnożnik klasy pojazdu. Na początek tak, później do przeliczenia.
 - **Na start firma ma wszystkie typy, każdy po jednym, a ciągniki dwa** (BUS-01, BUS-02, SOL-01, SOL-02, WYW-01, HDS-01, CIĄ-01 z firanką, CIĄ-02 z chłodnią, 6 naczep NAC-01…06), żeby testować różne scenariusze. Docelowa koncepcja (nie teraz): start od busów, droższe pojazdy kupowane z zarobków.
-- Kierowcy („ludzie”) później.
+- Kierowcy: zob. `docs/kierowcy.md` (od 2026-12-06).
 
 ## Ustalenia: przepinanie i przydział (2026-12-06, część 2)
 

@@ -1,3 +1,4 @@
+import type { Hos, RestKind } from './hos'
 import type { Body, TrailerModelId, VehicleModelId } from './vehicles'
 
 /** [długość, szerokość] — kolejność jak w GeoJSON i MapLibre. */
@@ -18,10 +19,30 @@ export interface Route {
   durationS: number
 }
 
-/** Jeden etap zadania. Czasy to czas gry w ms epoki. */
+/** Postój kierowcy w trakcie jazdy: po `atS` sekundach jazdy po trasie, trwa `ms`. */
+export interface DriveRest {
+  atS: number
+  ms: number
+  kind: RestKind
+}
+
+/**
+ * Jeden etap zadania. Czasy to czas gry w ms epoki.
+ * Jazda może mieć w środku przerwy i odpoczynki kierowcy (`rests`); `endAt` je obejmuje.
+ * `rest` to odpoczynek kierowcy poza jazdą (np. przed załadunkiem, który nie zmieściłby się w dniu pracy).
+ */
 export type Phase =
-  | { kind: 'drive'; label: string; route: Route; startAt: number; endAt: number }
-  | { kind: 'load' | 'unload' | 'wait'; label: string; pos: LngLat; startAt: number; endAt: number }
+  | { kind: 'drive'; label: string; route: Route; startAt: number; endAt: number; rests?: DriveRest[] }
+  | {
+      kind: 'load' | 'unload' | 'wait'
+      label: string
+      pos: LngLat
+      startAt: number
+      endAt: number
+      /** Postój przed wyjazdem (wyjazd „na czas”): pojazd stoi tam, gdzie skończył poprzednie zadanie. */
+      depart?: boolean
+    }
+  | { kind: 'rest'; rest: RestKind; label: string; pos: LngLat; startAt: number; endAt: number }
 
 /**
  * Zadanie pojazdu: ciąg etapów policzony z góry w chwili przydziału.
@@ -37,6 +58,8 @@ export interface Job {
   trailerId?: string
   /** Czy zadanie kończy się w bazie (`return` zawsze; `trailer`, gdy naczepa stoi w bazie). */
   endAtBase?: boolean
+  /** Zlecenie: wyjazd tak, żeby zdążyć na okno załadunku (zamiast od razu). */
+  departOnTime?: boolean
 }
 
 export interface Vehicle {
@@ -54,6 +77,27 @@ export interface Vehicle {
   jobs: Job[]
   /** Indeks ostatniego etapu bieżącego zadania, którego rozpoczęcie trafiło do dziennika. */
   loggedPhase: number
+}
+
+/** Prawo jazdy: B do 3,5 t, C solówki, C+E zestawy (wyższa obejmuje niższe). */
+export type License = 'B' | 'C' | 'CE'
+
+/** Kierowca. Przypisany na stałe do pojazdu (zmiana tylko w bazie, gdy pojazd nie ma zadań). */
+export interface Driver {
+  id: string
+  name: string
+  license: License
+  /** Koszt pracodawcy za dobę (pensja brutto + składki), zł. */
+  wageDay: number
+  vehicleId: string | null
+  hiredAt: number
+  /** Do kiedy naliczono pensję (naliczamy o północy). */
+  paidUntil: number
+  /**
+   * Czas pracy na chwilę `hos.at`. Stan na dowolny moment dalej liczy `driverHos`
+   * z zadań pojazdu (zakończone zadania są tu wliczone przy rozliczeniu).
+   */
+  hos: Hos
 }
 
 /** Naczepa. Podpięta jedzie z ciągnikiem; odpięta stoi w `pos`. */

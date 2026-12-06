@@ -41,6 +41,7 @@ na giełdzie ─(biorę)─▶ przyjęte ─(przydzielam pojazd)─▶ zaplanowa
 - **Przyjęte**: zlecenie gracza. Pojazd przydziela, kiedy chce.
 - **Kolejka zadań pojazdu**: zlecenie można przydzielić pojazdowi, który jeszcze jedzie (przydział po jednym zleceniu). Dojazd do A liczy się od miejsca i czasu zakończenia jego ostatniego zadania.
 - **Układanie kolejki** (panel pojazdu, `src/sim/queue.ts`): zadania, które się jeszcze nie zaczęły (zlecenia, powrót do bazy), przestawia się strzałkami. Od nowa liczą się tylko dojazdy (serwer tras), reszta etapów zostaje: okno załadunku, załadunek, trasa A→B, rozładunek. Przy każdym zadaniu widać start, załadunek, koniec i ostrzeżenie o spóźnieniu. Jazda po naczepę i trwające zadanie stoją. Później (etapy gry) ta funkcja może być odblokowywana; na razie jest dostępna od razu.
+- **Wyjazd** (ustalenia 2026-12-06): przy przydziale gracz wybiera „od razu” albo „tak, żeby zdążyć” (domyślnie; wybór jest zapamiętywany). „Tak, żeby zdążyć”: pojazd stoi tam, gdzie skończył (w bazie albo po poprzednim zadaniu), i rusza tak, żeby być na załadunku 30 min przed oknem, z przerwami kierowcy w drodze. Postój przed wyjazdem jest odpoczynkiem kierowcy, a w bazie nie nalicza diet. Do wyjazdu zlecenie jest „zaplanowane”, więc da się je przestawiać w kolejce i zdejmować bez zatrzymywania pojazdu. Wybór pokazuje się tylko wtedy, gdy wyjazd od razu oznaczałby czekanie pod załadunkiem. Odpoczynki mogą wypaść inaczej, więc „na czas” czasem kończy kurs później niż „od razu”; plan pokazuje to przed wysłaniem.
 - **Spóźnienie nie kasuje zlecenia.** Gdy minie okno załadunku, zlecenie jest „spóźnione”, ale dalej jest gracza i dalej da się je wykonać (spóźnione). Kara za spóźniony rozładunek: zob. „Pieniądze”.
 - **Rezygnacja**:
   - za darmo do `max(przyjęcie + 15 min, początek okna załadunku − 2 h)`; zlecenie wraca na giełdę, jeśli jeszcze nie minął jego czas życia (to jest „oddanie pomyłki”),
@@ -55,7 +56,6 @@ na giełdzie ─(biorę)─▶ przyjęte ─(przydzielam pojazd)─▶ zaplanowa
 - Wyszukiwanie miasta (bez polskich znaków, np. „lodz”): pasuje początek nazwy albo jej członu („kozle” → Kędzierzyn-Koźle), nie środek słowa (Kłodzko ≠ Łódź). Wybór: w A lub B / tylko załadunek / tylko rozładunek. Najpierw zlecenia z tą miejscowością, pod belką oferty z okolicy do 100 km (wg A, B albo bliższego z nich), od najbliższych.
 - Miejscowości w wierszach giełdy są klikalne: wpisują się do wyszukiwarki (szybki podgląd ofert z okolic tamtej miejscowości). Kliknięcie w rozładunku (B) ustawia też „tylko załadunek (A)”: szukamy kolejnego kursu tam, gdzie pojazd skończy.
 - **Koszyk** (ustalenia 2026-12-06): przycisk „+” przy ofercie (w tabeli i w szczegółach) odkłada ją do planowania. To funkcja programu, nic nie bierze z giełdy. Zakładka „Koszyk”: wybór pojazdu, kolejność (↑↓, „Ułóż wg załadunku”), szacunkowy plan dnia (pusty dojazd, czekanie na okno, godziny załadunku i rozładunku, spóźnienia, stawka, paliwo, wynik; podsumowanie: koniec planu, km puste / z ładunkiem, łączny wynik). Szacunek z linii prostej (`sim/chain.ts`), bez serwera tras. „Weź wszystkie” bierze oferty, które są jeszcze na giełdzie; wzięte znikają z koszyka. Koszyk jest w zapisie gry.
-- Później: przydział całego koszyka do pojazdu jednym kliknięciem (kolejka zadań).
 - Mapa nie pokazuje całej giełdy, tylko wybrane zlecenie, zlecenia gracza i flotę.
 - Prawy panel: szczegóły zaznaczonego zlecenia lub pojazdu, branie zlecenia, przydział pojazdu, rezygnacja.
 
@@ -73,6 +73,7 @@ W kodzie: `src/sim/money.ts`. Kwoty orientacyjne, do przeliczenia później.
 - **Paliwo:** km × spalanie × 6,20 zł/l, za każdą jazdę (dojazd, kurs, powrót, jazda po naczepę), naliczane na koniec zadania; przerwana jazda: za przejechaną część. Ciągnik: 25 l solo, 30 l z naczepą.
 - **Koszty stałe** (leasing, ubezpieczenie) za dobę, naliczane o północy (pierwsza doba proporcjonalnie): bus 80 zł, solówka 200 zł, ciągnik 300 zł, naczepa 60 zł. Flota startowa: 1920 zł/dobę.
 - **Kary:** rezygnacja po darmowym terminie 50% stawki (co najmniej 500 zł); spóźniony rozładunek 10% + 5% za każdą rozpoczętą godzinę, najwyżej 50%. Spóźniony załadunek sam w sobie bez kary.
+- **Kierowcy:** pensje o północy i diety za noce poza bazą (`docs/kierowcy.md`).
 - Myto (e-TOLL) na razie pominięte.
 - **Interfejs:** saldo w górnym pasku; stawka i zł/km na giełdzie; przy przydziale szacowany wynik kursu (stawka − paliwo), w planie dokładny; zakładka **Finanse** (podsumowanie dnia, lista operacji).
 

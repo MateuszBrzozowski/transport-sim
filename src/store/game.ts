@@ -6,7 +6,9 @@ import { DEFAULT_BASE, nearestTown } from '../data/places'
 import { fetchRoute } from '../routing/osrm'
 import { type ClockState, gameTime, realtimeClock, withSpeed } from '../sim/clock'
 import { acceptOffer, cancelTerms, findJob, planLateness } from '../sim/contract'
-import { buildPhases, cutQueue, isLoaded, jobEndsAt, jobEndsAtBase, jobStartsAt, phaseEndPos, queueEnd } from '../sim/job'
+import { activeCandidates, canDrive, hireCandidate, NIGHT_AWAY, startingDrivers } from '../sim/drivers'
+import type { Hos } from '../sim/hos'
+import { atBaseAt, buildPhases, cutQueue, firstDrive, hosAt, isLoaded, jobDepartsAt, jobEndsAt, jobEndsAtBase, phaseEndPos, queueEnd } from '../sim/job'
 import {
   type LedgerEntry,
   START_BALANCE,
@@ -17,8 +19,8 @@ import {
   jobLatePenalty,
 } from '../sim/money'
 import { isOnMarket, offerById } from '../sim/market'
-import { approachNeeds, firstMovable, orderLegs, rebuildQueue } from '../sim/queue'
-import type { GameEvent, Job, LngLat, Offer, Order, Place, Route, Trailer, Vehicle } from '../sim/types'
+import { approachNeeds, firstMovable, orderPhases, rebuildQueue } from '../sim/queue'
+import type { Driver, GameEvent, Job, LngLat, Offer, Order, Place, Route, Trailer, Vehicle } from '../sim/types'
 import { capacityOf, cannotCarry, coupleTrailer, isIdleTractor, isTrailerFree, routeFor, samePlace, swapTrailer } from '../sim/vehicles'
 
 export type Fetch<T> =
@@ -45,6 +47,7 @@ export type Selection =
   | { kind: 'order'; id: string }
   | { kind: 'vehicle'; id: string }
   | { kind: 'trailer'; id: string }
+  | { kind: 'driver'; id: string }
   | { kind: 'base' }
   | null
 
@@ -63,6 +66,9 @@ interface GameState {
   seed: number
   vehicles: Vehicle[]
   trailers: Trailer[]
+  drivers: Driver[]
+  /** Kandydaci, których już zatrudniono (nie wracają na rynek). */
+  hiredCandidates: string[]
   /** Zlecenia wzięte przez gracza. */
   orders: Order[]
   events: GameEvent[]
@@ -72,6 +78,8 @@ interface GameState {
   ledger: LedgerEntry[]
   /** Do kiedy naliczono koszty stałe (naliczamy o północy). */
   fixedPaidUntil: number
+  /** Wyjazd przy przydziale zlecenia: tak, żeby zdążyć na okno załadunku (true), albo od razu. Zapamiętany wybór gracza. */
+  departOnTime: boolean
   /** Koszyk na giełdzie: id ofert odłożonych do planowania (nic nie jest jeszcze wzięte). */
   basket: string[]
   /** Pojazd, pod który planujemy koszyk. */
@@ -87,6 +95,7 @@ interface GameState {
   selectOrder(id: string): void
   selectVehicle(id: string): void
   selectTrailer(id: string): void
+  selectDriver(id: string): void
   selectBase(): void
   clearSelection(): void
   /** Bierze ofertę z giełdy: staje się zleceniem gracza. */
@@ -101,6 +110,7 @@ interface GameState {
   /** Bierze wszystkie oferty z koszyka, które są jeszcze na giełdzie; wzięte znikają z koszyka. */
   takeBasket(): number
   planVehicle(vehicleId: string): void
+  setDepartOnTime(onTime: boolean): void
   confirmPlan(): void
   /** Cofa przydział pojazdu; zlecenie wraca do „przyjęte”. */
   unassign(orderId: string): void
@@ -115,6 +125,12 @@ interface GameState {
   cancelJob(vehicleId: string, jobIndex: number): void
   /** Przesuwa niezaczęte zadanie w kolejce pojazdu o `delta` miejsc; dojazdy liczy od nowa. */
   moveJob(vehicleId: string, jobIndex: number, delta: number): Promise<void>
+  /** Zatrudnia kandydata z rynku (na razie bez pojazdu). */
+  hireDriver(candidateId: string): void
+  /** Zwalnia kierowcę; pojazd musi stać w bazie bez zadań. */
+  fireDriver(driverId: string): void
+  /** Przypisuje kierowcę do pojazdu (null = zdejmuje z pojazdu). Tylko w bazie, gdy pojazd nie ma zadań. */
+  assignDriver(driverId: string, vehicleId: string | null): void
   setSpeed(speed: number): void
   settle(gameNow: number): void
   dismissNotice(id: number): void
@@ -141,20 +157,38 @@ export function findOrderOrOffer(id: string): Order | Offer | null {
   return s.orders.find((o) => o.id === id) ?? offerById(s.seed, id)
 }
 
+const DAY = 24 * 3_600_000
+
+/**
+ * Czy kierowcę można przesiąść albo zwolnić: jego pojazd (jeśli ma) stoi w bazie bez zadań.
+ * Zwraca powód, gdy nie można.
+ */
+export function driverLocked(d: Driver, vehicles: Vehicle[]): string | null {
+  const v = vehicles.find((x) => x.id === d.vehicleId)
+  if (!v) return null
+  if (v.jobs.length > 0) return `${v.name} ma zadania w kolejce`
+  if (!v.atBase) return `${v.name} nie stoi w bazie`
+  return null
+}
+
 function initialState(now: number) {
   const base = DEFAULT_BASE
   const { vehicles, trailers } = startingFleet(base)
+  const seed = Math.floor(Math.random() * 2 ** 31)
   return {
     clock: realtimeClock(now),
     base,
-    seed: Math.floor(Math.random() * 2 ** 31),
+    seed,
     vehicles,
     trailers,
+    drivers: startingDrivers(seed, vehicles, now),
+    hiredCandidates: [] as string[],
     orders: [] as Order[],
     events: [] as GameEvent[],
     balance: START_BALANCE,
     ledger: [] as LedgerEntry[],
     fixedPaidUntil: now,
+    departOnTime: true,
     basket: [] as string[],
     basketVehicleId: null as string | null,
     selection: null as Selection,
@@ -239,6 +273,22 @@ export const useGame = create<GameState>()(
       const isBusy = (vehicleId: string) => get().queueBusy.includes(vehicleId)
       const orderOf = (id: string) => get().orders.find((o) => o.id === id) ?? null
       const findVehicle = (id: string) => get().vehicles.find((x) => x.id === id) ?? null
+      const driverFor = (vehicleId: string) => get().drivers.find((d) => d.vehicleId === vehicleId) ?? null
+      /** Czas pracy kierowcy pojazdu w chwili `at` (po zadaniach z kolejki do tej chwili). */
+      const hosFor = (v: Vehicle, at: number): Hos | null => {
+        const d = driverFor(v.id)
+        return d && hosAt(d.hos, v.jobs, at)
+      }
+      const needDriver = (v: Vehicle) => {
+        if (driverFor(v.id)) return true
+        set({ notices: [...get().notices, notify(`${v.name}: brak kierowcy`, 'warn', { kind: 'vehicle', id: v.id })].slice(-5) })
+        return false
+      }
+      /** Zapisuje czas pracy kierowcy pojazdu na chwilę `now` (przed zmianą jego kolejki). */
+      const foldHos = (v: Vehicle, now: number) => {
+        const d = driverFor(v.id)
+        if (d) set({ drivers: get().drivers.map((x) => (x.id === d.id ? { ...x, hos: hosAt(d.hos, v.jobs, now) } : x)) })
+      }
 
       /** Dojazdy dla zadań `tail` za pierwszymi `keep` zadaniami pojazdu (już dla pojazdu). */
       const fetchApproaches = (v: Vehicle, keep: number, tail: Job[], now: number) =>
@@ -263,7 +313,7 @@ export const useGame = create<GameState>()(
           const now = nowInGame()
           if (!cur || !sameStart(v, v.jobs.length, cur, cur.jobs.length, now)) throw new Error('kolejka pojazdu zmieniła się')
           if (rest.some((j) => j.orderId && orderOf(j.orderId)?.status !== 'accepted')) throw new Error('zlecenie zmieniło stan')
-          const jobs = rebuildQueue(cur, cur.jobs.length, rest, approaches, orderOf, now)
+          const jobs = rebuildQueue(cur, cur.jobs.length, rest, approaches, orderOf, now, driverFor(vehicleId)?.hos ?? null)
           const ids = new Set(rest.flatMap((j) => (j.orderId ? [j.orderId] : [])))
           set({
             vehicles: get().vehicles.map((x) => (x.id === vehicleId ? { ...cur, jobs } : x)),
@@ -282,9 +332,10 @@ export const useGame = create<GameState>()(
       /** Tnie kolejkę pojazdu od `jobIndex`; zlecenia z wyciętych zadań wracają do „przyjęte”. */
       const cutVehicleQueue = (v: Vehicle, jobIndex: number, now: number, mainOrderId: string | null, quiet = false) => {
         // Przerwana jazda: paliwo za przejechaną część.
-        const started = v.jobs[jobIndex] && now >= jobStartsAt(v.jobs[jobIndex]) ? v.jobs[jobIndex] : null
+        const started = v.jobs[jobIndex] && now >= jobDepartsAt(v.jobs[jobIndex]) ? v.jobs[jobIndex] : null
         const fuel = started && fuelEntry(v, started, now, now)
         if (fuel) book(fuel)
+        foldHos(v, now)
         const { vehicle, releasedOrderIds } = cutQueue(v, jobIndex, now, placeName)
         const released = new Set(releasedOrderIds)
         set({
@@ -329,6 +380,8 @@ export const useGame = create<GameState>()(
         selectVehicle: (id) => set({ selection: { kind: 'vehicle', id }, plan: null }),
 
         selectTrailer: (id) => set({ selection: { kind: 'trailer', id }, plan: null }),
+
+        selectDriver: (id) => set({ selection: { kind: 'driver', id }, plan: null }),
 
         selectBase: () => set({ selection: { kind: 'base' }, plan: null }),
 
@@ -385,12 +438,14 @@ export const useGame = create<GameState>()(
           }
         },
 
+        setDepartOnTime: (onTime) => set({ departOnTime: onTime }),
+
         confirmPlan: () => {
           const { plan, orders } = get()
           if (plan?.aToB.status !== 'ready' || plan.toA?.status !== 'ready') return
           const order = orders.find((o) => o.id === plan.orderId)
           const v = get().vehicles.find((x) => x.id === plan.vehicleId)
-          if (!v || !order || order.status !== 'accepted' || isBusy(v.id)) return
+          if (!v || !order || order.status !== 'accepted' || isBusy(v.id) || !needDriver(v)) return
           const now = nowInGame()
           const from = queueEnd(v, now)
           if (plan.fromPos && (from.pos[0] !== plan.fromPos[0] || from.pos[1] !== plan.fromPos[1])) {
@@ -403,12 +458,10 @@ export const useGame = create<GameState>()(
           if (cannotCarry(capacityOf(v, trailer), order)) return set({ plan: { ...plan, vehicleId: null, toA: null } })
           const a = order.from.name
           const b = order.to.name
-          const job: Job = {
-            kind: 'order',
-            orderId: order.id,
-            endPlaceName: b,
-            phases: buildPhases(from.at, from.pos, orderLegs(order, routeFor(v, plan.toA.value), routeFor(v, plan.aToB.value))),
-          }
+          const onTime = get().departOnTime
+          const phases = orderPhases(from.at, from.pos, order, routeFor(v, plan.toA.value), routeFor(v, plan.aToB.value), hosFor(v, from.at), onTime)
+          const job: Job = { kind: 'order', orderId: order.id, endPlaceName: b, phases, ...(onTime && { departOnTime: true }) }
+          const departs = jobDepartsAt(job)
           const late = planLateness(order, job)
           const queued = v.jobs.length > 0
           set({
@@ -422,6 +475,7 @@ export const useGame = create<GameState>()(
             warn: late.load || late.delivery,
             text:
               `${v.name}: przydzielono zlecenie #${order.no} (${a} → ${b})${queued ? ', w kolejce' : ''}` +
+              (departs > Math.max(now, from.at) + 60_000 ? `, wyjazd ${new Date(departs).toLocaleString('pl-PL', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : '') +
               (late.load ? ', spóźni się na załadunek' : late.delivery ? ', spóźni się z rozładunkiem' : ''),
           })
         },
@@ -460,7 +514,7 @@ export const useGame = create<GameState>()(
 
         returnToBase: async (vehicleId) => {
           const v = get().vehicles.find((x) => x.id === vehicleId)
-          if (!v) return
+          if (!v || !needDriver(v)) return
           const from = queueEnd(v, nowInGame())
           if (from.atBase) return
           const route = await fetchRoute(from.pos, get().base.pos)
@@ -472,7 +526,7 @@ export const useGame = create<GameState>()(
             kind: 'return',
             orderId: null,
             endPlaceName: get().base.name,
-            phases: buildPhases(again.at, again.pos, [{ kind: 'drive', label: 'Powrót do bazy', route: routeFor(current, route) }]),
+            phases: buildPhases(again.at, again.pos, [{ kind: 'drive', label: 'Powrót do bazy', route: routeFor(current, route) }], hosFor(current, again.at)),
           }
           set({ vehicles: get().vehicles.map((x) => (x.id === vehicleId ? { ...x, jobs: [...x.jobs, job] } : x)) })
           log({ at: now, text: `${v.name}: powrót do bazy${current.jobs.length ? ' (po zakończeniu kolejki)' : ''}` })
@@ -495,6 +549,7 @@ export const useGame = create<GameState>()(
           }
           const first = ok()
           if (!first) throw new Error('Ciągnik ma zadania albo naczepa nie jest już wolna')
+          if (!driverFor(vehicleId)) throw new Error('Ciągnik nie ma kierowcy')
           if (samePlace(first.v.pos, first.t.pos)) return get().setTrailer(vehicleId, trailerId)
           const route = await fetchRoute(first.v.pos, first.t.pos)
           const again = ok()
@@ -508,7 +563,7 @@ export const useGame = create<GameState>()(
             trailerId,
             endAtBase: t.atBase,
             endPlaceName: place,
-            phases: buildPhases(now, v.pos, [{ kind: 'drive', label: `Jazda po naczepę ${t.name}: ${place}`, route: routeFor(v, route) }]),
+            phases: buildPhases(now, v.pos, [{ kind: 'drive', label: `Jazda po naczepę ${t.name}: ${place}`, route: routeFor(v, route) }], hosFor(v, now)),
           }
           // Wpis „Jazda po naczepę…” doda dziennik etapów w `settle`.
           set({ vehicles: get().vehicles.map((x) => (x.id === vehicleId ? { ...x, jobs: [job] } : x)) })
@@ -521,7 +576,7 @@ export const useGame = create<GameState>()(
           const now = nowInGame()
           const order = job.orderId ? orderOf(job.orderId) : null
           if (!dropJob(v, jobIndex, now)) return
-          log({ at: now, text: `${v.name}: ${order ? `zdjęto zlecenie #${order.no} z kolejki` : `odwołano zadanie (${job.phases[0].label})`}` })
+          log({ at: now, text: `${v.name}: ${order ? `zdjęto zlecenie #${order.no} z kolejki` : `odwołano zadanie (${firstDrive(job).label})`}` })
         },
 
         moveJob: async (vehicleId, jobIndex, delta) => {
@@ -544,7 +599,8 @@ export const useGame = create<GameState>()(
             const unchanged =
               cur && keepNow >= 0 && old.every((j, i) => cur.jobs[keepNow + i] === j) && firstMovable(cur, t) <= keepNow && sameStart(v, keep, cur, keepNow, t)
             if (!unchanged) throw new Error('kolejka pojazdu zmieniła się w międzyczasie, spróbuj jeszcze raz')
-            set({ vehicles: get().vehicles.map((x) => (x.id === vehicleId ? { ...cur, jobs: rebuildQueue(cur, keepNow, tail, approaches, orderOf, t) } : x)) })
+            const jobs = rebuildQueue(cur, keepNow, tail, approaches, orderOf, t, driverFor(vehicleId)?.hos ?? null)
+            set({ vehicles: get().vehicles.map((x) => (x.id === vehicleId ? { ...cur, jobs } : x)) })
             const moved = v.jobs[jobIndex]
             const what = moved.orderId ? `zlecenie #${orderOf(moved.orderId)?.no}` : 'powrót do bazy'
             log({ at: t, text: `${v.name}: ${what} ${delta < 0 ? 'wcześniej' : 'później'} w kolejce` })
@@ -553,6 +609,55 @@ export const useGame = create<GameState>()(
           } finally {
             setBusy(vehicleId, false)
           }
+        },
+
+        hireDriver: (candidateId) => {
+          const { seed, hiredCandidates } = get()
+          const now = nowInGame()
+          const c = activeCandidates(seed, now, new Set(hiredCandidates)).find((x) => x.id === candidateId)
+          if (!c) return
+          set({
+            drivers: [...get().drivers, hireCandidate(c, now)],
+            hiredCandidates: [...hiredCandidates, c.id].slice(-200),
+            selection: { kind: 'driver', id: c.id },
+          })
+          log({ at: now, text: `Zatrudniono kierowcę: ${c.name} (${c.license === 'CE' ? 'C+E' : c.license})` })
+        },
+
+        fireDriver: (driverId) => {
+          const d = get().drivers.find((x) => x.id === driverId)
+          if (!d || driverLocked(d, get().vehicles)) return
+          const now = nowInGame()
+          // Pensja za rozpoczętą dobę do dnia zwolnienia.
+          const owed = Math.round((d.wageDay * Math.max(0, now - d.paidUntil)) / DAY)
+          set({ drivers: get().drivers.filter((x) => x.id !== driverId), selection: null })
+          if (owed > 0) book({ at: now, amount: -owed, kind: 'staff', text: `Pensja przy zwolnieniu: ${d.name}` })
+          log({ at: now, text: `Zwolniono kierowcę: ${d.name}` })
+        },
+
+        assignDriver: (driverId, vehicleId) => {
+          const { drivers, vehicles } = get()
+          const d = drivers.find((x) => x.id === driverId)
+          if (!d || d.vehicleId === vehicleId || driverLocked(d, vehicles)) return
+          const v = vehicleId ? vehicles.find((x) => x.id === vehicleId) : null
+          if (vehicleId && (!v || !canDrive(d.license, v))) return
+          const prev = v ? drivers.find((x) => x.vehicleId === v.id) : null
+          if (v && prev && driverLocked(prev, vehicles)) return
+          set({
+            drivers: drivers.map((x) => {
+              if (x.id === d.id) return { ...x, vehicleId }
+              if (prev && x.id === prev.id) return { ...x, vehicleId: null }
+              return x
+            }),
+          })
+          const now = nowInGame()
+          const oldV = vehicles.find((x) => x.id === d.vehicleId)
+          log({
+            at: now,
+            text: v
+              ? `${d.name} jeździ teraz pojazdem ${v.name}${prev ? ` (${prev.name} bez pojazdu)` : ''}`
+              : `${d.name} zdjęty z pojazdu ${oldV?.name ?? ''}`,
+          })
         },
 
         setSpeed: (speed) => set({ clock: withSpeed(get().clock, speed, Date.now()) }),
@@ -567,6 +672,7 @@ export const useGame = create<GameState>()(
           const finished = new Map<string, Partial<Order>>()
           let changed = false
 
+          let drivers = get().drivers
           const nextVehicles = vehicles.map((orig) => {
             let v = orig
             while (v.jobs.length > 0) {
@@ -582,6 +688,7 @@ export const useGame = create<GameState>()(
 
               // Zadanie zakończone: pojazd staje na końcu trasy, zaczyna kolejne z kolejki.
               const rest = v.jobs.slice(1)
+              drivers = drivers.map((d) => (d.vehicleId === v.id ? { ...d, hos: hosAt(d.hos, [job], end) } : d))
               const fuel = fuelEntry(v, job, end)
               if (fuel) entries.push(fuel)
               if (job.kind === 'order' && job.orderId) {
@@ -647,6 +754,35 @@ export const useGame = create<GameState>()(
           // Koszty stałe floty o północy.
           const fixed = fixedCharges(get().fixedPaidUntil, now, fleetDailyCost(nextVehicles, trailers))
           for (const c of fixed.charges) entries.push({ at: c.at, amount: -c.amount, kind: 'fixed', text: 'Koszty stałe floty (leasing, ubezpieczenie)' })
+
+          // Kierowcy o północy: pensje (od zatrudnienia proporcjonalnie) i diety za noc poza bazą.
+          // Gdzie był pojazd o północy, wynika z jego kolejki sprzed rozliczenia (`vehicles`).
+          const wages = new Map<number, { amount: number; n: number }>()
+          const driversBefore = drivers
+          drivers = drivers.map((d) => {
+            const w = fixedCharges(d.paidUntil, now, d.wageDay)
+            for (const c of w.charges) {
+              const cur = wages.get(c.at) ?? { amount: 0, n: 0 }
+              wages.set(c.at, { amount: cur.amount + c.amount, n: cur.n + 1 })
+            }
+            return w.paidUntil === d.paidUntil ? d : { ...d, paidUntil: w.paidUntil }
+          })
+          if (drivers.some((d, i) => d !== driversBefore[i])) changed = true
+          for (const [at, w] of wages) entries.push({ at, amount: -w.amount, kind: 'staff', text: `Pensje kierowców (${w.n})` })
+          for (const c of fixed.charges) {
+            const away = drivers.filter((d) => {
+              const v = vehicles.find((x) => x.id === d.vehicleId)
+              return v && !atBaseAt(v, c.at)
+            })
+            if (away.length) {
+              entries.push({
+                at: c.at,
+                amount: -Math.round(away.length * NIGHT_AWAY * 100) / 100,
+                kind: 'staff',
+                text: `Diety i noclegi poza bazą: ${away.map((d) => d.name).join(', ')}`,
+              })
+            }
+          }
           if (entries.length) changed = true
 
           if (!changed) return
@@ -664,6 +800,7 @@ export const useGame = create<GameState>()(
           set({
             vehicles: nextVehicles,
             trailers,
+            drivers,
             orders: nextOrders,
             events: pushEvents(get().events, ...added),
             balance: money.balance,
@@ -682,19 +819,22 @@ export const useGame = create<GameState>()(
       }
     },
     {
-      // v5: pieniądze (stawki w zleceniach, saldo, księga) — starsze zapisy są pomijane.
-      name: 'transport-save-v5',
+      // v6: kierowcy i czas pracy — starsze zapisy są pomijane.
+      name: 'transport-save-v6',
       partialize: (s) => ({
         clock: s.clock,
         base: s.base,
         seed: s.seed,
         vehicles: s.vehicles,
         trailers: s.trailers,
+        drivers: s.drivers,
+        hiredCandidates: s.hiredCandidates,
         orders: s.orders,
         events: s.events,
         balance: s.balance,
         ledger: s.ledger,
         fixedPaidUntil: s.fixedPaidUntil,
+        departOnTime: s.departOnTime,
         basket: s.basket,
         basketVehicleId: s.basketVehicleId,
       }),

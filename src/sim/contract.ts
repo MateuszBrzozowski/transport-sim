@@ -1,4 +1,4 @@
-import { isLoaded, jobEndsAt, loadPhase, phaseIndexAt, unloadPhase } from './job'
+import { isLoaded, jobDepartsAt, jobEndsAt, loadPhase, phaseIndexAt, unloadPhase } from './job'
 import type { Job, Offer, Order, Vehicle } from './types'
 
 const MIN = 60_000
@@ -49,7 +49,7 @@ export type Stage =
 
 export const STAGE_NAMES: Record<Stage, string> = {
   accepted: 'przyjęte, bez pojazdu',
-  scheduled: 'zaplanowane (w kolejce)',
+  scheduled: 'zaplanowane, czeka na wyjazd',
   'to-pickup': 'dojazd do załadunku',
   waiting: 'czeka na załadunek',
   loading: 'załadunek',
@@ -64,7 +64,7 @@ export function orderStage(order: Order, vehicles: Vehicle[], now: number): Stag
   const found = findJob(order, vehicles)
   if (!found) return 'accepted'
   const { job } = found
-  if (now < job.phases[0].startAt) return 'scheduled'
+  if (now < jobDepartsAt(job)) return 'scheduled'
   if (now >= jobEndsAt(job)) return 'done'
   const kind = job.phases[phaseIndexAt(job, now)].kind
   if (kind === 'wait') return 'waiting'

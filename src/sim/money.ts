@@ -1,4 +1,4 @@
-import { unloadPhase } from './job'
+import { driveElapsedS, unloadPhase } from './job'
 import type { Job, Offer, Phase, Trailer, Vehicle } from './types'
 import { type Body, type VehicleClass, vehicleModel } from './vehicles'
 
@@ -77,13 +77,13 @@ export function fuelFor(v: Vehicle, withTrailer: boolean, meters: number): Fuel 
   return { km, litres, cost: Math.round(litres * FUEL_PRICE) }
 }
 
-/** Ile metrów przejechał pojazd w etapach jazdy do chwili `until` (część etapu liczona proporcjonalnie do czasu). */
+/** Ile metrów przejechał pojazd w etapach jazdy do chwili `until` (część etapu proporcjonalnie do czasu jazdy, bez postojów). */
 export function drivenMeters(phases: Phase[], until = Infinity): number {
   let m = 0
   for (const p of phases) {
     if (p.kind !== 'drive' || p.startAt >= until) continue
-    const span = p.endAt - p.startAt
-    const part = until >= p.endAt || span <= 0 ? 1 : (until - p.startAt) / span
+    const d = p.route.durationS
+    const part = until >= p.endAt || d <= 0 ? 1 : driveElapsedS(p, until) / d
     m += p.route.distanceM * part
   }
   return m
@@ -144,12 +144,13 @@ export function jobLatePenalty(order: Pick<Offer, 'price' | 'deliverBy'>, job: J
 
 // ── Księga ─────────────────────────────────────────────────────────────
 
-export type LedgerKind = 'income' | 'fuel' | 'fixed' | 'penalty'
+export type LedgerKind = 'income' | 'fuel' | 'fixed' | 'staff' | 'penalty'
 
 export const LEDGER_NAMES: Record<LedgerKind, string> = {
   income: 'Przychody',
   fuel: 'Paliwo',
   fixed: 'Koszty stałe',
+  staff: 'Kierowcy',
   penalty: 'Kary',
 }
 
@@ -163,7 +164,7 @@ export interface LedgerEntry {
 
 /** Sumy operacji wg rodzaju od chwili `since`. */
 export function ledgerSums(ledger: LedgerEntry[], since: number): Record<LedgerKind, number> & { total: number } {
-  const sums = { income: 0, fuel: 0, fixed: 0, penalty: 0, total: 0 }
+  const sums = { income: 0, fuel: 0, fixed: 0, staff: 0, penalty: 0, total: 0 }
   for (const e of ledger) {
     if (e.at < since) continue
     sums[e.kind] += e.amount

@@ -8,7 +8,7 @@
   --accent: #2563eb; --accent-hover: #3b82f6; --accent-soft: #172554; --accent-text: #93c5fd;
   --ok-bg: #052e16; --ok-border: #16a34a; --ok-text: #bbf7d0; --ok-strong: #4ade80;
   --danger: #dc2626; --danger-soft: #2a0f12; --danger-text: #f87171; --danger-strong: #fecaca;
-  --st-drive: #60a5fa; --st-work: #fb923c; --st-free: #4ade80; --st-base: #c4b5fd; --st-wait: #facc15;
+  --st-drive: #60a5fa; --st-work: #fb923c; --st-free: #4ade80; --st-base: #c4b5fd; --st-wait: #facc15; --st-rest: #5eead4;
   /* plakietki: przezroczyste tło w kolorze statusu + jasny tekst (obwódka niżej) */
   --chip: rgb(148 163 184 / .14); --chip-text: #cbd5e1;
   --b-red-bg: rgb(239 68 68 / .16); --b-red: #fca5a5;
@@ -29,7 +29,7 @@
   --chip: #e5e7eb; --chip-text: #374151;
   --ok-bg: #f0fdf4; --ok-border: #16a34a; --ok-text: #14532d; --ok-strong: #15803d;
   --danger: #dc2626; --danger-soft: #fef2f2; --danger-text: #b91c1c; --danger-strong: #7f1d1d;
-  --st-drive: #1d4ed8; --st-work: #ea580c; --st-free: #16a34a; --st-base: #7c3aed; --st-wait: #a16207;
+  --st-drive: #1d4ed8; --st-work: #ea580c; --st-free: #16a34a; --st-base: #7c3aed; --st-wait: #a16207; --st-rest: #0f766e;
   --b-red-bg: #fee2e2; --b-red: #b91c1c;
   --b-amber-bg: #fef3c7; --b-amber: #92400e;
   --b-indigo-bg: #e0e7ff; --b-indigo: #3730a3;
@@ -181,6 +181,7 @@ button:disabled { opacity: .5; cursor: default; }
 .stage-loading, .stage-unloading { background: var(--b-orange-bg); color: var(--b-orange); }
 .stage-done { background: var(--b-green-bg); color: var(--b-green); }
 .status-wait { color: var(--st-wait) !important; }
+.status-rest { color: var(--st-rest) !important; }
 
 button.danger { border-color: var(--danger); color: var(--danger-text); }
 button.danger:hover { background: var(--danger-soft); }
@@ -240,3 +241,7 @@ button.link.town:hover { color: var(--accent-text); }
 
 .crash { max-width: 560px; margin: 15vh auto; padding: 24px; background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 8px; }
 .crash pre { white-space: pre-wrap; color: var(--danger-text); }
+
+/* Wybór wyjazdu przy przydziale zlecenia */
+.depart { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin: 4px 0 8px; }
+.depart label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }

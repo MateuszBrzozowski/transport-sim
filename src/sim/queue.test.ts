@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { buildPhases, jobEndsAt, jobStartsAt, queueEnd } from './job'
-import { type OrderTimes, approachNeeds, firstMovable, orderLegs, rebuildQueue, stayRoute } from './queue'
+import { buildPhases, jobDepartsAt, jobEndsAt, jobStartsAt, queueEnd } from './job'
+import { freshHos } from './hos'
+import { ARRIVE_EARLY_MS, type OrderTimes, approachNeeds, firstMovable, orderLegs, orderPhases, rebuildQueue, stayRoute } from './queue'
 import type { Job, LngLat, Route, Vehicle } from './types'
 
 const line = (from: LngLat, to: LngLat, durationS: number): Route => ({
@@ -119,5 +120,52 @@ describe('rebuildQueue', () => {
     const now = s(5000)
     const jobs = rebuildQueue(v, 0, [v.jobs[1]], [line(P.start, P.a2, 50)], orderOf, now)
     expect(jobStartsAt(jobs[0])).toBe(now)
+  })
+})
+
+describe('wyjazd na czas', () => {
+  const T = 1_000_000_000
+  const H = 3_600_000
+  const road = (from: [number, number], to: [number, number], hours: number) => ({
+    coords: [from, to] as [number, number][],
+    cumTime: [0, hours * 3600],
+    distanceM: hours * 80_000,
+    durationS: hours * 3600,
+  })
+  const o = {
+    from: { townId: 'a', name: 'A', pos: [0, 1] as [number, number] },
+    to: { townId: 'b', name: 'B', pos: [1, 1] as [number, number] },
+    loadFrom: T + 10 * H,
+    loadS: 1800,
+    unloadS: 1800,
+  }
+  const toA = road([0, 0], [0, 1], 2)
+  const aToB = road([0, 1], [1, 1], 3)
+
+  it('od razu: jedzie teraz i czeka pod załadunkiem', () => {
+    const p = orderPhases(T, [0, 0], o, toA, aToB, null, false)
+    expect(p[0].kind).toBe('drive')
+    expect(p[1]).toMatchObject({ kind: 'wait', startAt: T + 2 * H, endAt: o.loadFrom })
+  })
+
+  it('na czas: stoi na miejscu i rusza tak, żeby być pół godziny przed oknem', () => {
+    const p = orderPhases(T, [0, 0], o, toA, aToB, null, true)
+    expect(p[0]).toMatchObject({ kind: 'wait', depart: true, startAt: T, endAt: o.loadFrom - ARRIVE_EARLY_MS - 2 * H })
+    expect(p[1]).toMatchObject({ kind: 'drive', endAt: o.loadFrom - ARRIVE_EARLY_MS })
+    const job = { kind: 'order' as const, orderId: 'o', endPlaceName: 'B', phases: p }
+    expect(jobDepartsAt(job)).toBe(p[0].endAt)
+  })
+
+  it('na czas, ale i tak nie zdąży: rusza od razu', () => {
+    const late = { ...o, loadFrom: T + H }
+    expect(orderPhases(T, [0, 0], late, toA, aToB, null, true)[0].kind).toBe('drive')
+  })
+
+  it('z czasem pracy kierowcy: przerwy w drodze przesuwają wyjazd wcześniej', () => {
+    const far = road([0, 0], [0, 1], 6)
+    const p = orderPhases(T, [0, 0], { ...o, loadFrom: T + 20 * H }, far, aToB, freshHos(T), true)
+    const drive = p.find((x) => x.kind === 'drive')!
+    expect(drive.endAt).toBeLessThanOrEqual(T + 20 * H - ARRIVE_EARLY_MS)
+    expect(drive.endAt).toBeGreaterThan(T + 20 * H - ARRIVE_EARLY_MS - 60_000)
   })
 })

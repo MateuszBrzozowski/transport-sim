@@ -14,6 +14,7 @@ import { atBaseAt, buildPhases, cutQueue, firstDrive, hosAt, isLoaded, jobDepart
 import { type LedgerEntry, START_BALANCE, cancelPenalty, fixedCharges, jobFuel, jobLatePenalty } from '../sim/money'
 import { DELIVERY_MS, type Delivery, type Payment, type Unit, fleetCharges, nextSideNo, purchase, saleTerms, unitCosts } from '../sim/ownership'
 import { isOnMarket, offerById } from '../sim/market'
+import { type DailyTotals, addDelivered, addToDaily } from '../sim/stats'
 import { approachNeeds, firstMovable, orderPhases, rebuildQueue, stayRoute } from '../sim/queue'
 import type { Driver, GameEvent, Job, LngLat, Offer, Order, Place, Route, Trailer, Vehicle } from '../sim/types'
 import { capacityOf, cannotCarry, coupleTrailer, isIdleTractor, isTrailerFree, routeFor, samePlace, swapTrailer, vehicleModel } from '../sim/vehicles'
@@ -76,6 +77,8 @@ interface GameState {
   balance: number
   /** Operacje na koncie, najnowsze na początku. */
   ledger: LedgerEntry[]
+  /** Sumy operacji po dniach (do wykresów w Finansach; księga operacji jest przycinana). */
+  daily: DailyTotals
   /** Do kiedy naliczono koszty floty: ubezpieczenie i leasing (naliczamy o północy). */
   fixedPaidUntil: number
   /** Wyróżnik tablic rejestracyjnych nowych pojazdów, np. „EL”. */
@@ -256,6 +259,7 @@ function initialState(now: number, setup?: GameSetup) {
     events: [] as GameEvent[],
     balance: START_BALANCE,
     ledger: [] as LedgerEntry[],
+    daily: {} as DailyTotals,
     fixedPaidUntil: now,
     platePrefix: defaultPlatePrefix(base),
     scenario,
@@ -282,12 +286,13 @@ export const useGame = create<GameState>()(
 
       /** Nowy stan konta po operacjach; ostrzeżenie, gdy saldo spada poniżej zera. */
       const booked = (entries: LedgerEntry[]) => {
-        const { balance, ledger, notices } = get()
+        const { balance, ledger, notices, daily } = get()
         const next = balance + entries.reduce((sum, e) => sum + e.amount, 0)
         const warn = balance >= 0 && next < 0 ? [notify('Saldo spadło poniżej zera', 'warn', null)] : []
         return {
           balance: next,
           ledger: [...entries.sort((a, b) => b.at - a.at), ...ledger].slice(0, MAX_LEDGER),
+          daily: addToDaily(daily, entries),
           notices: [...notices, ...warn].slice(-NOTICE_LIMIT),
         }
       }
@@ -1077,7 +1082,10 @@ export const useGame = create<GameState>()(
             nextOrders = nextOrders.filter((o) => !drop.has(o.id))
           }
           const money = booked(entries)
+          // Z mapy zakończonych, nie z `nextOrders`: te są już przycięte do ostatnich zamkniętych.
+          const delivered = orders.flatMap((o) => (finished.get(o.id)?.status === 'done' ? [{ ...o, ...finished.get(o.id) }] : []))
           set({
+            daily: addDelivered(money.daily, delivered),
             vehicles: fleetVehicles,
             trailers,
             deliveries,
@@ -1106,8 +1114,14 @@ export const useGame = create<GameState>()(
       // v7: marki, rejestracje, leasing i sklep — starsze zapisy są pomijane.
       name: 'transport-save-v7',
       // v1: wybór bazy i scenariusza. Zapisy sprzed tego są już rozpoczętymi grami, więc okna wyboru nie pokazujemy.
-      version: 1,
-      migrate: (old, version) => (version < 1 ? { ...(old as object), started: true, scenario: DEFAULT_SCENARIO } : old) as GameState,
+      // v2: sumy dzienne do wykresów, odtworzone z księgi operacji.
+      version: 2,
+      migrate: (old, version) => {
+        let s = old as Partial<GameState>
+        if (version < 1) s = { ...s, started: true, scenario: DEFAULT_SCENARIO }
+        if (version < 2) s = { ...s, daily: addDelivered(addToDaily({}, s.ledger ?? []), (s.orders ?? []).filter((o) => o.status === 'done')) }
+        return s as GameState
+      },
       partialize: (s) => ({
         clock: s.clock,
         base: s.base,
@@ -1120,6 +1134,7 @@ export const useGame = create<GameState>()(
         events: s.events,
         balance: s.balance,
         ledger: s.ledger,
+        daily: s.daily,
         fixedPaidUntil: s.fixedPaidUntil,
         platePrefix: s.platePrefix,
         scenario: s.scenario,

@@ -14,6 +14,7 @@ import {
   insuranceDayFor,
   leaseTerms,
   leaseTotal,
+  monthlyPerDay,
   saleTerms,
 } from '../sim/ownership'
 import type { Finance } from '../sim/types'
@@ -61,7 +62,7 @@ export function ShopTab() {
     { key: 'lic', label: 'Prawo jazdy', render: (c) => LICENSE_FOR_CLASS[VEHICLE_MODELS[c.type].cls] },
     { key: 'fuel', label: 'Spalanie /100 km', render: fuelText, sort: (c) => VEHICLE_MODELS[c.type].fuelL100 * c.fuel, align: 'right' },
     { key: 'price', label: 'Cena netto', render: (c) => <PriceCell price={c.price} est={c.est} />, sort: (c) => c.price, align: 'right' },
-    { key: 'rate', label: 'Leasing od', render: (c) => `${fmtMoney(rate(c.price))}/mies.`, sort: (c) => c.price, align: 'right' },
+    { key: 'rate', label: 'Leasing od', render: (c) => <LeaseRate monthly={rate(c.price)} />, sort: (c) => c.price, align: 'right' },
   ]
   const trailerCols: Column<CatalogTrailer>[] = [
     { key: 'make', label: 'Marka', render: (c) => <strong>{c.make}</strong>, sort: (c) => c.make },
@@ -69,7 +70,7 @@ export function ShopTab() {
     { key: 'type', label: 'Typ', render: (c) => TRAILER_MODELS[c.type].name, sort: (c) => c.type },
     { key: 'cap', label: 'Zabudowa i ładowność', render: trailerCap },
     { key: 'price', label: 'Cena netto', render: (c) => <PriceCell price={c.price} est={c.est} />, sort: (c) => c.price, align: 'right' },
-    { key: 'rate', label: 'Leasing od', render: (c) => `${fmtMoney(rate(c.price))}/mies.`, sort: (c) => c.price, align: 'right' },
+    { key: 'rate', label: 'Leasing od', render: (c) => <LeaseRate monthly={rate(c.price)} />, sort: (c) => c.price, align: 'right' },
   ]
   const types = sub === 'vehicle' ? Object.values(VEHICLE_MODELS) : Object.values(TRAILER_MODELS)
   const catalog: (CatalogVehicle | CatalogTrailer)[] = sub === 'vehicle' ? CATALOG_VEHICLES : CATALOG_TRAILERS
@@ -219,7 +220,7 @@ export function ShopDetails({ unit, id }: { unit: ShopUnit; id: string }) {
             <dd>{fmtMoney(lease.down)}</dd>
             <dt>Rata</dt>
             <dd>
-              <strong>{fmtMoney(lease.monthly)}</strong>/mies. <span className="muted">(naliczana co dobę, ≈ {fmtMoney(Math.round((lease.monthly * 12) / 365.25))})</span>
+              <strong>{fmtMoney(lease.monthly)}</strong>/mies. <span className="muted">(naliczana co dobę, ≈ {fmtMoney(Math.round(monthlyPerDay(lease.monthly)))}/dobę)</span>
             </dd>
             <dt>Wykup</dt>
             <dd>
@@ -323,12 +324,22 @@ export function Ownership({ u }: { u: Unit }) {
   )
 }
 
+/** Rata miesięczna i jej równowartość na dobę (raty naliczamy o północy). */
+function LeaseRate({ monthly }: { monthly: number }) {
+  return (
+    <span className="nowrap">
+      {fmtMoney(monthly)}/mies.
+      <div className="sub">≈ {fmtMoney(Math.round(monthlyPerDay(monthly)))}/dobę</div>
+    </span>
+  )
+}
+
 function FinanceText({ f, now }: { f: Finance; now: number }) {
   if (!f.lease) return <>własny</>
   const l = f.lease
   return (
     <>
-      leasing: {fmtMoney(l.monthly)}/mies. do {fmtDate(l.endsAt)}
+      leasing: {fmtMoney(l.monthly)}/mies. (≈ {fmtMoney(Math.round(monthlyPerDay(l.monthly)))}/dobę) do {fmtDate(l.endsAt)}
       <span className="muted">
         {' '}
         (od {fmtDate(f.since)}, {l.months} mies., zostało {Math.max(0, Math.ceil((l.endsAt - now) / MONTH))}; wpłata {fmtMoney(l.down)}, wykup{' '}

@@ -69,7 +69,11 @@ export function fmtWindow(from: number, to: number, now: number): string {
 export const fmtTons = (kg: number) => `${TONS.format(kg / 1000)} t`
 
 /** Np. „12 450 zł”, „−300 zł”; ze znakiem `+` dla wpływów, gdy `sign`. */
-export const fmtMoney = (zl: number, sign = false) => `${sign && zl > 0 ? '+' : zl < 0 ? '−' : ''}${MONEY.format(Math.abs(zl))} zł`
+export function fmtMoney(zl: number, sign = false): string {
+  // Znak z kwoty po zaokrągleniu: bez „−0 zł”.
+  const r = Math.round(zl)
+  return `${sign && r > 0 ? '+' : r < 0 ? '−' : ''}${MONEY.format(Math.abs(r))} zł`
+}
 
 /** Np. „4,85 zł/km”. */
 export const fmtRate = (zlPerKm: number) => `${RATE.format(zlPerKm)} zł/km`
@@ -94,4 +98,14 @@ export function timeRange(now: number, dayOffset: number, from: string, to: stri
     end = d.getTime()
   }
   return [start, end]
+}
+
+const COMPACT = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 1 })
+/** Kwota na osi wykresu: „0”, „500”, „12 tys.”, „1,2 mln”. */
+export function fmtMoneyCompact(zl: number): string {
+  const a = Math.abs(zl)
+  const sign = zl < 0 ? '−' : ''
+  if (a >= 1_000_000) return `${sign}${COMPACT.format(a / 1_000_000)} mln`
+  if (a >= 10_000) return `${sign}${COMPACT.format(a / 1000)} tys.`
+  return `${sign}${MONEY.format(a)}`
 }

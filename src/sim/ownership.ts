@@ -89,7 +89,10 @@ export const insuranceDayFor = (cls: VehicleClass | 'trailer', price: number) =>
 export const insuranceDay = (u: Unit) => insuranceDayFor(unitClass(u), u.unit.finance.price)
 
 /** Rata leasingu, zł za dobę (0, gdy bez leasingu). */
-export const leaseDay = (f: Finance) => (f.lease ? (f.lease.monthly * 12) / (YEAR / DAY) : 0)
+/** Rata miesięczna w przeliczeniu na dobę (tak naliczamy raty o północy). */
+export const monthlyPerDay = (monthly: number) => (monthly * 12) / (YEAR / DAY)
+
+export const leaseDay = (f: Finance) => (f.lease ? monthlyPerDay(f.lease.monthly) : 0)
 
 const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0))
 

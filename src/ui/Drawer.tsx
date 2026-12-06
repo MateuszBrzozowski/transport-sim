@@ -5,8 +5,7 @@ import { haversineM } from '../sim/geo'
 import { queueEnd, vehicleView } from '../sim/job'
 import { REACH_NAMES } from '../sim/market'
 import type { Body, Capacity } from '../sim/vehicles'
-import { LEDGER_NAMES, type LedgerEntry, isFlatPrice, ledgerSums } from '../sim/money'
-import { type Unit, fleetDaily } from '../sim/ownership'
+import { isFlatPrice } from '../sim/money'
 import { BODY_NAMES, TRAILER_MODELS, VEHICLE_MODELS, trailerModel, vehicleModel } from '../sim/vehicles'
 import type { LngLat, Offer, Order, Reach, Trailer, Vehicle } from '../sim/types'
 import { type DrawerSize, type DrawerTab, unitMakeModel, useGame, useGameNow } from '../store/game'
@@ -14,6 +13,7 @@ import { DataTable, type Column } from './DataTable'
 import { Filters, LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, trailerCapText, trailerStatus, useMarket } from './common'
 import { BasketTab, BasketToggle, TownLink } from './Basket'
 import { DriversTab } from './Drivers'
+import { FinanceTab } from './Finance'
 import { Deliveries, ShopTab } from './Shop'
 import { fmtDuration, fmtMoney, fmtRate, fmtTons, fmtWhen, fmtWindow, timeRange } from './format'
 
@@ -632,68 +632,3 @@ function TrailersTable() {
   )
 }
 
-function FinanceTab({ now }: { now: number }) {
-  const ledger = useGame((s) => s.ledger)
-  const balance = useGame((s) => s.balance)
-  const vehicles = useGame((s) => s.vehicles)
-  const trailers = useGame((s) => s.trailers)
-  const drivers = useGame((s) => s.drivers)
-  const deliveries = useGame((s) => s.deliveries)
-  const midnight = new Date(now).setHours(0, 0, 0, 0)
-  const today = ledgerSums(ledger, midnight)
-  const units: Unit[] = [
-    ...vehicles.map((unit): Unit => ({ kind: 'vehicle', unit })),
-    ...trailers.map((unit): Unit => ({ kind: 'trailer', unit })),
-    ...deliveries,
-  ]
-  const daily = fleetDaily(units, now)
-  const columns: Column<LedgerEntry>[] = [
-    { key: 'at', label: 'Kiedy', render: (e) => <span className="nowrap">{fmtWhen(e.at, now)}</span>, sort: (e) => e.at },
-    { key: 'kind', label: 'Rodzaj', render: (e) => LEDGER_NAMES[e.kind], sort: (e) => e.kind },
-    { key: 'text', label: 'Opis', render: (e) => e.text },
-    {
-      key: 'amount',
-      label: 'Kwota',
-      render: (e) => <span className={e.amount < 0 ? 'money-minus' : 'money-plus'}>{fmtMoney(e.amount, true)}</span>,
-      sort: (e) => e.amount,
-      align: 'right',
-    },
-  ]
-  const tile = (label: string, zl: number, sign = true) => (
-    <div>
-      <span>{label}</span>
-      <strong className={zl < 0 ? 'money-minus' : zl > 0 && sign ? 'money-plus' : ''}>{fmtMoney(zl, sign)}</strong>
-    </div>
-  )
-  return (
-    <>
-      <div className="fin-summary">
-        {tile('Saldo', balance, false)}
-        {tile('Dziś: przychody', today.income)}
-        {tile('Dziś: paliwo', today.fuel)}
-        {tile('Dziś: kierowcy', today.staff)}
-        {tile('Dziś: kary', today.penalty)}
-        {tile('Dziś: zakup i sprzedaż', today.fleet)}
-        {tile('Dziś: wynik', today.total)}
-        <div>
-          <span>Raty leasingowe</span>
-          <strong>{fmtMoney(daily.lease)} / dobę</strong>
-        </div>
-        <div>
-          <span>Ubezpieczenie floty</span>
-          <strong>{fmtMoney(daily.insurance)} / dobę</strong>
-        </div>
-        <div>
-          <span>Pensje kierowców</span>
-          <strong>{fmtMoney(drivers.reduce((sum, d) => sum + d.wageDay, 0))} / dobę</strong>
-        </div>
-      </div>
-      <DataTable
-        rows={ledger}
-        columns={columns}
-        rowKey={(e) => `${e.at}-${e.kind}-${e.text}-${e.amount}`}
-        empty="Brak operacji. Pierwsze wpływy po dostarczeniu zlecenia; raty, ubezpieczenie i pensje o północy."
-      />
-    </>
-  )
-}

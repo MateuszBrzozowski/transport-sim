@@ -282,3 +282,32 @@ button.link.town:hover { color: var(--accent-text); }
 
 /* Koszyk: mały zapas względem okna albo terminu (szacunek może się mylić). */
 .sub.tight { color: var(--b-amber); }
+
+/* Wykresy (Finanse). Kolory serii sprawdzone walidatorem na powierzchniach aplikacji (jasna #fff, ciemna #111827). */
+:root, :root[data-theme=dark] { --viz-1: #338ced; --viz-2: #e76624; --viz-neg: #eb6263; --viz-grid: #1f2937; --viz-axis: #475569; }
+:root[data-theme=light] { --viz-1: #257de0; --viz-2: #f47230; --viz-neg: #ec4647; --viz-grid: #e7e7e7; --viz-axis: #c2c2c2; }
+.kpis { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: flex-start; padding: 10px; border-bottom: 1px solid var(--border-soft); }
+.kpi-head { display: flex; flex-direction: column; min-width: 120px; }
+.kpi-head strong { font-size: 15px; }
+.kpi { display: flex; flex-direction: column; }
+.kpi span { font-size: 12px; color: var(--muted); }
+.kpi strong { font-size: 17px; }
+.kpi small { font-size: 11px; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px 18px; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); }
+.chart { margin: 0; min-width: 0; }
+.chart figcaption { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 13px; margin-bottom: 2px; }
+.chart .legend { display: inline-flex; gap: 12px; font-size: 12px; color: var(--muted); }
+.chart .legend i, .chart-tip i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; }
+.chart-plot { position: relative; }
+.chart svg { display: block; overflow: visible; }
+.chart .grid { stroke: var(--viz-grid); stroke-width: 1; }
+.chart .axis { stroke: var(--viz-axis); stroke-width: 1; }
+.chart .tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .hover-band { fill: var(--hover); opacity: .6; }
+.chart rect:focus { outline: none; }
+.chart rect:focus-visible { outline: 2px solid var(--accent); }
+.chart-tip { position: absolute; top: 4px; z-index: 3; pointer-events: none; min-width: 150px; padding: 6px 9px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px var(--shadow); white-space: nowrap; }
+.chart-tip .tip-row { display: flex; gap: 6px; align-items: center; }
+.chart-tip .tip-row i { width: 12px; height: 2px; border-radius: 1px; }
+.section-bar { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: var(--surface-2); border-bottom: 1px solid var(--border-soft); }
+.chart-empty { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }

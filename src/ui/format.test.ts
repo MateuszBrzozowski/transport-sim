@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fmtWeekday, plural, timeRange } from './format'
+import { fmtMoney, fmtMoneyCompact, fmtWeekday, plural, timeRange } from './format'
 
 // Niedziela 6 grudnia 2026, 20:00.
 const NOW = new Date(2026, 11, 6, 20).getTime()
@@ -28,5 +28,18 @@ describe('odmiana po liczbie', () => {
   it('1 zlecenie, 2–4 zlecenia, 5–21 zleceń, 22 zlecenia', () => {
     const f = (n: number) => plural(n, 'zlecenie', 'zlecenia', 'zleceń')
     expect([1, 2, 4, 5, 12, 13, 21, 22, 0].map(f)).toEqual(['zlecenie', 'zlecenia', 'zlecenia', 'zleceń', 'zleceń', 'zleceń', 'zleceń', 'zlecenia', 'zleceń'])
+  })
+})
+
+describe('kwoty', () => {
+  it('bez „−0 zł” po zaokrągleniu', () => {
+    expect(fmtMoney(-0.3)).toBe('0 zł')
+    expect(fmtMoney(-0.6)).toBe('−1 zł')
+    expect(fmtMoney(0.2, true)).toBe('0 zł')
+  })
+  it('skrócone na osi', () => {
+    expect(fmtMoneyCompact(5000)).toBe('5000')
+    expect(fmtMoneyCompact(-20000)).toBe('−20 tys.')
+    expect(fmtMoneyCompact(1_250_000)).toBe('1,3 mln')
   })
 })

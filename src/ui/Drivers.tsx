@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { activeCandidates, canDrive, LICENSE_FOR, LICENSE_NAMES, NIGHT_AWAY } from '../sim/drivers'
-import { REST_NAMES, hosSummary } from '../sim/hos'
+import { REST_NAMES, hosOutlook, hosSummary } from '../sim/hos'
 import { hosAt, vehicleView } from '../sim/job'
 import type { Driver, Phase, Vehicle } from '../sim/types'
 import { vehicleModel } from '../sim/vehicles'
@@ -79,6 +79,68 @@ export function HosInfo({ d, now }: { d: Driver; now: number }) {
   )
 }
 
+const REST_ACC: Record<keyof typeof REST_NAMES, string> = { break: 'przerwę', daily: 'odpoczynek dobowy', weekly: 'odpoczynek tygodniowy' }
+
+/** Co dalej z kierowcą, bez znajomości przepisów: kiedy stanie, ile mu zostało, kiedy ma wolne. */
+export function HosOutlookInfo({ d, now }: { d: Driver; now: number }) {
+  const o = hosOutlook(useHos(d, now))
+  const r = o.resting
+  return (
+    <>
+      <h3>Co dalej</h3>
+      <ul className="outlook">
+        {r && (
+          <li>
+            Stoi od {hrs(r.forMs)} (postój liczy się jako odpoczynek).{' '}
+            {r.weeklyLeftMs === 0
+              ? 'Odpoczynek tygodniowy już zaliczony (termin następnego liczy się od końca tego postoju).'
+              : r.dailyLeftMs === 0
+                ? `Dobowy zaliczony; jeszcze ${hrs(r.weeklyLeftMs)} postoju i zaliczy tygodniowy (do ${fmtWhen(now + r.weeklyLeftMs, now)}).`
+                : `Jeszcze ${hrs(r.dailyLeftMs)} postoju i zaliczy dobowy, ${hrs(r.weeklyLeftMs)} i tygodniowy.`}
+          </li>
+        )}
+        <li>
+          {o.next.driveMs > 0 ? (
+            <>
+              Bez postoju może jechać jeszcze <strong>{hrs(o.next.driveMs)}</strong>, potem musi zrobić {REST_ACC[o.next.kind]} ({hrs(o.next.restMs)}).
+            </>
+          ) : (
+            <>
+              Teraz musi zrobić <strong>{REST_ACC[o.next.kind]}</strong> ({hrs(o.next.restMs)}), zanim znowu pojedzie.
+            </>
+          )}
+        </li>
+        <li>
+          W tym dniu pracy zostało <strong>{hrs(o.dayLeftMs)}</strong> jazdy.
+        </li>
+        <li className={o.weekLeftMs < o.dayLeftMs ? 'error' : ''}>
+          W tym tygodniu zostało <strong>{hrs(o.weekLeftMs)}</strong> jazdy. Licznik zeruje się sam w poniedziałek o 00:00 ({fmtWhen(o.weekResetAt, now)}).
+        </li>
+        <li>
+          <strong>Wolne (odpoczynek tygodniowy, 45 h)</strong> musi zacząć najpóźniej {fmtWhen(o.weeklyDueAt, now)}. Wtedy będzie wolny do{' '}
+          {fmtWhen(o.weeklyFreeUntil, now)}, więc nie planuj mu zleceń na ten czas. Możesz dać wolne wcześniej: wystarczy, że postoi w bazie co najmniej 45 h (np.
+          weekend). Potem termin liczy się od nowa, 6 dób od końca wolnego.
+        </li>
+      </ul>
+      <details className="rules">
+        <summary>Zasady w skrócie</summary>
+        <ul>
+          <li>Po 4,5 h jazdy przerwa 45 min.</li>
+          <li>W dniu pracy najwyżej 9 h jazdy (2 razy w tygodniu 10 h).</li>
+          <li>
+            Odpoczynek dobowy 11 h (3 razy między tygodniowymi można 9 h) musi się zmieścić w 24 h od początku dnia pracy, więc dzień pracy trwa najwyżej 13–15 h,
+            licząc też załadunki, rozładunki i czekanie.
+          </li>
+          <li>W tygodniu (od poniedziałku) najwyżej 56 h jazdy, w dwóch kolejnych tygodniach razem 90 h.</li>
+          <li>Odpoczynek tygodniowy 45 h najpóźniej po 6 dobach od poprzedniego.</li>
+          <li>Każdy postój (w bazie, czekanie na okno) liczy się jako odpoczynek. Załadunek i rozładunek to praca, nie przerwa.</li>
+          <li>Gra sama wstawia przerwy i odpoczynki do planu kursu. Jeśli odpoczynek tygodniowy wypadnie w trasie, kierowca stanie na 45 h tam, gdzie będzie.</li>
+        </ul>
+      </details>
+    </>
+  )
+}
+
 /** Przerwy i odpoczynki w środku jazdy (pod etapem w planie). */
 export function PhaseRests({ p }: { p: Phase }) {
   if (p.kind !== 'drive' || !p.rests?.length) return null
@@ -114,6 +176,7 @@ export function VehicleDriver({ v, now }: { v: Vehicle; now: number }) {
         <p className="error">Brak kierowcy: pojazd nie dostanie zleceń (potrzebna kat. {LICENSE_NAMES[need]}).</p>
       )}
       {d && <HosInfo d={d} now={now} />}
+      {d && <HosOutlookInfo d={d} now={now} />}
       {canChange ? (
         others.length > 0 && (
           <label className="field">
@@ -173,6 +236,7 @@ export function DriverDetails({ id }: { id: string }) {
       </p>
       <h3>Czas pracy</h3>
       <HosInfo d={d} now={now} />
+      <HosOutlookInfo d={d} now={now} />
       <h3>Pojazd</h3>
       {locked ? (
         <p className="hint">Przesiąść kierowcę można w bazie, gdy pojazd nie ma zadań ({locked}).</p>

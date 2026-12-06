@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BREAK, DAILY_REST, H, MIN, REDUCED_REST, WEEKLY_REST, advance, allowance, freshHos, hosSummary, mondayOf, planDrive, restBeforeWork } from './hos'
+import { BREAK, DAILY_REST, H, MIN, REDUCED_REST, WEEKLY_REST, advance, allowance, freshHos, hosOutlook, hosSummary, mondayOf, planDrive, restBeforeWork } from './hos'
 
 // Środa 2 grudnia 2026, 8:00 czasu lokalnego.
 const WED = new Date(2026, 11, 2, 8).getTime()
@@ -120,5 +120,35 @@ describe('dzień pracy (24 h na odpoczynek dobowy)', () => {
   it('bez dnia pracy nie ma końca dnia', () => {
     expect(hosSummary(freshHos(WED)).dayStart).toBe(null)
     expect(hosSummary(freshHos(WED)).dutyEndAt).toBe(Infinity)
+  })
+})
+
+describe('co dalej (panel kierowcy)', () => {
+  it('wypoczęty: 4,5 h do przerwy, 10 h w dniu, 56 h w tygodniu, wolne najpóźniej za 6 dób na 45 h', () => {
+    const o = hosOutlook(freshHos(WED))
+    expect(o.next).toEqual({ driveMs: 4.5 * H, kind: 'break', restMs: BREAK })
+    expect(o.dayLeftMs).toBe(10 * H)
+    expect(o.weekLeftMs).toBe(56 * H)
+    expect(new Date(o.weekResetAt).getDay()).toBe(1)
+    expect(o.weeklyDueAt).toBe(WED + 144 * H)
+    expect(o.weeklyFreeUntil).toBe(WED + 144 * H + WEEKLY_REST)
+    expect(o.resting?.weeklyLeftMs).toBe(0)
+  })
+
+  it('po pracy i 3 h postoju: ile brakuje do dobowego i tygodniowego', () => {
+    let h = advance(freshHos(WED), 4 * H, 'drive')
+    h = advance(h, 3 * H, 'idle')
+    const o = hosOutlook(h)
+    expect(o.resting).toEqual({ forMs: 3 * H, dailyLeftMs: REDUCED_REST - 3 * H, weeklyLeftMs: WEEKLY_REST - 3 * H })
+    expect(o.weekLeftMs).toBe(52 * H)
+  })
+
+  it('wyczerpany tydzień: zero jazdy w tygodniu', () => {
+    let h = freshHos(mondayOf(WED))
+    for (let i = 0; i < 6; i++) {
+      h = advance(h, 9.5 * H, 'drive')
+      h = advance(h, DAILY_REST + 3.5 * H, 'idle')
+    }
+    expect(hosOutlook(h).weekLeftMs).toBe(0)
   })
 })

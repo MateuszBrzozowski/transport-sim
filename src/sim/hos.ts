@@ -278,3 +278,45 @@ export function hosSummary(h0: Hos): HosSummary {
     dutyRestMs: h.reducedUsed < REDUCED_MAX ? REDUCED_REST : DAILY_REST,
   }
 }
+
+/** Co dalej z kierowcą, prostym językiem (panel kierowcy): najbliższy postój, zapasy jazdy, wolne. */
+export interface HosOutlook {
+  /** Ile może jechać bez postoju i jaki postój potem (ile trwa). */
+  next: { driveMs: number; kind: RestKind; restMs: number }
+  /** Jazda, która została w bieżącym dniu pracy (albo w nowym, jeśli dzień się nie zaczął). */
+  dayLeftMs: number
+  /** Jazda, która została w tym tygodniu (56 h, w dwóch tygodniach 90 h). */
+  weekLeftMs: number
+  /** Kiedy licznik tygodnia zeruje się sam (poniedziałek 00:00). */
+  weekResetAt: number
+  /** Najpóźniej od kiedy odpoczynek tygodniowy i do kiedy wtedy potrwa. */
+  weeklyDueAt: number
+  weeklyFreeUntil: number
+  /** Gdy kierowca stoi: ile jeszcze postoju brakuje do zaliczenia odpoczynku dobowego i tygodniowego (0 = zaliczony). */
+  resting: { forMs: number; dailyLeftMs: number; weeklyLeftMs: number } | null
+}
+
+export function hosOutlook(h0: Hos): HosOutlook {
+  const h = rollWeek(h0)
+  const a = allowance(h)
+  const after = advance(h, a.ms, 'drive')
+  const s = hosSummary(h)
+  const weekLeftMs = Math.max(0, Math.min(WEEK_DRIVE - h.weekDriveMs, TWO_WEEK_DRIVE - h.prevWeekDriveMs - h.weekDriveMs))
+  const weeklyDueAt = Math.max(h.at, s.weeklyDueAt)
+  return {
+    next: { driveMs: a.ms, kind: a.kind, restMs: restLength(after, a.kind) },
+    dayLeftMs: Math.max(0, s.dayLimitMs - h.dayDriveMs),
+    weekLeftMs,
+    weekResetAt: nextMonday(h.weekStart),
+    weeklyDueAt,
+    weeklyFreeUntil: weeklyDueAt + restLength({ ...h, at: weeklyDueAt }, 'weekly'),
+    resting:
+      h.restMs > 0
+        ? {
+            forMs: h.restMs,
+            dailyLeftMs: h.dayStart === null ? 0 : Math.max(0, (h.reducedUsed < REDUCED_MAX ? REDUCED_REST : DAILY_REST) - h.restMs),
+            weeklyLeftMs: Math.max(0, WEEKLY_REST - h.restMs),
+          }
+        : null,
+  }
+}

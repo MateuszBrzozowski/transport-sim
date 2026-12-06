@@ -28,6 +28,14 @@ Gra sama wstawia przerwy i odpoczynki do planu zadania, a terminy i spóźnienia
 - Załadunek i rozładunek to „inna praca”: nie liczą się do jazdy, ale wydłużają dzień pracy.
 - Planowanie jest zachłanne: kierowca jedzie, ile wolno. Gdy dłuższy odpoczynek wypada najwyżej godzinę po przerwie, robi go od razu zamiast przerwy.
 
+**Panel kierowcy, „Co dalej”** (07.12, `hosOutlook`). Prostym językiem, dla gracza bez znajomości przepisów:
+- ile może jechać bez postoju i jaki postój potem;
+- ile jazdy zostało w dniu pracy i w tygodniu (licznik tygodnia zeruje się w poniedziałek o 00:00);
+- od kiedy najpóźniej ma wolne (odpoczynek tygodniowy 45 h) i do kiedy wtedy potrwa;
+- gdy stoi: ile postoju brakuje do zaliczenia odpoczynku dobowego i tygodniowego.
+
+Pod tym jest rozwijana „Zasady w skrócie”. Panel widać u kierowcy i w panelu pojazdu.
+
 **Stan z czasu.** Przerwy w trakcie jazdy są zapisane w etapie (`rests`), więc pozycja pojazdu nadal jest funkcją czasu. Kierowca ma zapisany stan na pewną chwilę (`hos`). Na dowolny moment liczy go `hosAt(hos, zadania pojazdu, t)`, które bierze tylko to, co jest po zapisanej chwili, więc nic nie liczy się drugi raz. Stan zapisujemy po zakończeniu zadania i przed przycięciem kolejki.
 
 ## Pieniądze

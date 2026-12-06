@@ -2,6 +2,7 @@ import { type Hos, advance, idleUntil, planDrive, restBeforeWork, restLength } f
 import type { QueueEnd } from './job'
 import { type Fuel, fuelFor, latePenalty } from './money'
 import type { LngLat, Offer, Trailer, Vehicle } from './types'
+import { ARRIVE_EARLY_MS } from './queue'
 import { capacityOf, cannotCarry, estDriveMsFor, estRoadM } from './vehicles'
 
 /**
@@ -15,6 +16,10 @@ export interface ChainStep {
   problem: string | null
   /** Pusty dojazd do A (m). */
   emptyM: number
+  /** Wyjazd do A (przy „tak, żeby zdążyć” później niż koniec poprzedniego kursu). */
+  departAt: number
+  /** Postój przed wyjazdem (ms): ile pojazd stoi po poprzednim kursie, zanim ruszy. */
+  holdMs: number
   arriveA: number
   loadStart: number
   unloadStart: number
@@ -56,8 +61,38 @@ function work(h: Hos | null, t: number, ms: number): { h: Hos | null; start: num
   return { h: advance(cur, ms, 'work'), start: t + restMs, restMs }
 }
 
-/** `hos`: czas pracy kierowcy na początku planu (null = bez przerw i odpoczynków). */
-export function planChain(v: Vehicle, trailer: Trailer | null, start: QueueEnd, offers: Offer[], hos: Hos | null = null): Chain {
+/**
+ * Dojazd do A. Z `onTime` pojazd stoi i rusza tak, żeby być na miejscu `ARRIVE_EARLY_MS` przed oknem
+ * (jak `orderPhases`); postój przed wyjazdem jest odpoczynkiem kierowcy.
+ */
+function approach(h: Hos | null, t: number, ms: number, loadFrom: number, onTime: boolean) {
+  const direct = { depart: t, ...drive(h, t, ms) }
+  const target = loadFrom - ARRIVE_EARLY_MS
+  const early = target - direct.end
+  if (!onTime || early <= 0) return direct
+  let depart = t + early
+  let best = direct
+  for (let i = 0; i < 5; i++) {
+    best = { depart, ...drive(h, depart, ms) }
+    const over = best.end - target
+    if (over <= 0 || depart <= t) break
+    depart = Math.max(t, depart - over)
+  }
+  return best
+}
+
+/**
+ * `hos`: czas pracy kierowcy na początku planu (null = bez przerw i odpoczynków).
+ * `onTime`: wyjazd „tak, żeby zdążyć” zamiast „od razu” (jak przy przydziale).
+ */
+export function planChain(
+  v: Vehicle,
+  trailer: Trailer | null,
+  start: QueueEnd,
+  offers: Offer[],
+  hos: Hos | null = null,
+  onTime = false,
+): Chain {
   const cap = capacityOf(v, trailer)
   const withTrailer = !!trailer
   let t = start.at
@@ -70,7 +105,7 @@ export function planChain(v: Vehicle, trailer: Trailer | null, start: QueueEnd, 
   for (const offer of offers) {
     const problem = cannotCarry(cap, offer)
     const emptyM = estRoadM(pos, offer.from.pos)
-    const toA = drive(h, t, estDriveMsFor(v, emptyM))
+    const toA = approach(h, t, estDriveMsFor(v, emptyM), offer.loadFrom, onTime)
     const arriveA = toA.end
     const load = work(toA.h, Math.max(arriveA, offer.loadFrom), offer.loadS * 1000)
     const loadStart = load.start
@@ -84,6 +119,8 @@ export function planChain(v: Vehicle, trailer: Trailer | null, start: QueueEnd, 
       offer,
       problem,
       emptyM,
+      departAt: toA.depart,
+      holdMs: toA.depart - t,
       arriveA,
       loadStart,
       unloadStart,

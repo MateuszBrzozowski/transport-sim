@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { startingFleet } from '../data/fleet'
 import { DEFAULT_BASE } from '../data/places'
 import { planChain } from './chain'
+import { freshHos } from './hos'
 import { queueEnd } from './job'
+import { ARRIVE_EARLY_MS } from './queue'
 import type { LngLat, Offer } from './types'
 
 const H = 3_600_000
@@ -77,5 +79,28 @@ describe('planChain', () => {
     expect(s.emptyM).toBeGreaterThan(100_000)
     expect(s.profit).toBe(1000 - s.fuel.cost - s.penalty)
     expect(s.fuel.km).toBeCloseTo((s.emptyM + 100_000) / 1000)
+  })
+})
+
+describe('planChain: wyjazd „tak, żeby zdążyć”', () => {
+  it('pojazd stoi i rusza tak, żeby być na załadunku 30 min przed oknem; bez tego czeka pod załadunkiem', () => {
+    const v = bus()
+    const start = { ...queueEnd(v, T0), at: T0 }
+    const far = offer('1', CZESTOCHOWA, LODZ, { loadFrom: T0 + 10 * H, loadTo: T0 + 14 * H, deliverBy: T0 + 24 * H })
+    const now = planChain(v, null, start, [far], freshHos(T0))
+    const onTime = planChain(v, null, start, [far], freshHos(T0), true)
+    expect(now.steps[0]).toMatchObject({ departAt: T0, holdMs: 0 })
+    expect(now.steps[0].waitMs).toBeGreaterThan(5 * H)
+    expect(onTime.steps[0].holdMs).toBeGreaterThan(5 * H)
+    expect(onTime.steps[0].arriveA).toBeLessThanOrEqual(far.loadFrom - ARRIVE_EARLY_MS)
+    expect(onTime.steps[0].arriveA).toBeGreaterThan(far.loadFrom - ARRIVE_EARLY_MS - 60_000)
+    expect(onTime.steps[0].loadStart).toBe(now.steps[0].loadStart)
+  })
+
+  it('gdy i tak nie zdąży, rusza od razu', () => {
+    const v = bus()
+    const start = { ...queueEnd(v, T0), at: T0 }
+    const soon = offer('1', CZESTOCHOWA, LODZ, { loadFrom: T0 + H })
+    expect(planChain(v, null, start, [soon], null, true).steps[0].holdMs).toBe(0)
   })
 })

@@ -56,6 +56,8 @@ export function BasketTab({ now, onTown }: { now: number; onTown: (town: string)
   const vehicleId = useGame((s) => s.basketVehicleId)
   const selection = useGame((s) => s.selection)
   const queueBusy = useGame((s) => s.queueBusy)
+  const onTime = useGame((s) => s.departOnTime)
+  const setOnTime = useGame((s) => s.setDepartOnTime)
   const { setBasketVehicle, moveInBasket, sortBasket, clearBasket, takeBasket, queueBasket, toggleBasket, selectOffer, selectOrder } = useGame.getState()
 
   const v = vehicles.find((x) => x.id === vehicleId) ?? null
@@ -71,7 +73,7 @@ export function BasketTab({ now, onTown }: { now: number; onTown: (town: string)
     const trailer = trailers.find((t) => t.id === start.trailerId) ?? null
     const driver = drivers.find((d) => d.vehicleId === v.id)
     const hos = driver ? hosAt(driver.hos, v.jobs, start.at) : null
-    chain = planChain(v, trailer, start, live.map((x) => x.offer!), hos)
+    chain = planChain(v, trailer, start, live.map((x) => x.offer!), hos, onTime)
   }
   const stepOf = (id: string) => chain?.steps.find((s) => s.offer.id === id) ?? null
   const rows: Row[] = basket.map((id) => {
@@ -158,6 +160,7 @@ Uwaga: wg szacunku ${plural(lateCount, 'spóźni', 'spóźnią', 'spóźni')} si
         return (
           <span className={s.lateLoad ? 'error' : ''}>
             ≈ {fmtWhen(s.loadStart, now)}
+            {s.holdMs > 10 * 60_000 && <div className="sub">wyjazd {fmtWhen(s.departAt, now)}</div>}
             {s.waitMs > 10 * 60_000 && <div className="sub">czeka {fmtDuration(s.waitMs / 1000)}</div>}
             {s.restMs > 0 && <div className="sub">przerwy kierowcy {fmtDuration(s.restMs / 1000)}</div>}
             {s.lateLoad && <div className="sub">po oknie</div>}
@@ -246,6 +249,15 @@ Uwaga: wg szacunku ${plural(lateCount, 'spóźni', 'spóźnią', 'spóźni')} si
             })}
           </select>
         </label>
+        <span className="depart" title="Jak przy ręcznym przydziale; zapamiętany wybór">
+          Wyjazd:
+          <label>
+            <input type="radio" checked={!onTime} onChange={() => setOnTime(false)} /> od razu
+          </label>
+          <label>
+            <input type="radio" checked={onTime} onChange={() => setOnTime(true)} /> tak, żeby zdążyć
+          </label>
+        </span>
         <button onClick={sortBasket} disabled={basket.length < 2}>
           Ułóż wg załadunku
         </button>

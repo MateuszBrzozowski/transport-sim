@@ -43,6 +43,9 @@ function Kpi({ label, value, prev, fmt, upIsGood = true, hint }: { label: string
   )
 }
 
+const isMidnight = (t: number) => new Date(t).setHours(0, 0, 0, 0) === t
+const fmtDayShort = (t: number) => new Date(t).toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'numeric' })
+
 const perKm = (s: PeriodStats) => (s.loadedKm ? s.income / s.loadedKm : 0)
 const perOrder = (s: PeriodStats) => (s.delivered ? s.income / s.delivered : 0)
 
@@ -115,7 +118,18 @@ export function FinanceTab({ now }: { now: number }) {
     { key: 'fleet', label: 'Zakup i sprzedaż', render: (s) => (s.fleet ? fmtMoney(s.fleet, true) : '–'), sort: (s) => s.fleet, align: 'right' },
   ]
   const ledgerCols: Column<LedgerEntry>[] = [
-    { key: 'at', label: 'Kiedy', render: (e) => <span className="nowrap">{fmtWhen(e.at, now)}</span>, sort: (e) => e.at },
+    {
+      key: 'at',
+      label: 'Kiedy',
+      render: (e) => (
+        <span className="nowrap">
+          {fmtWhen(e.at, now)}
+          {/* Koszty stałe księgowane o północy dotyczą doby, która właśnie minęła. */}
+          {isMidnight(e.at) && <span className="muted"> · za {fmtDayShort(e.at - 1)}</span>}
+        </span>
+      ),
+      sort: (e) => e.at,
+    },
     { key: 'kind', label: 'Rodzaj', render: (e) => LEDGER_NAMES[e.kind], sort: (e) => e.kind },
     { key: 'text', label: 'Opis', render: (e) => e.text },
     {
@@ -163,9 +177,19 @@ export function FinanceTab({ now }: { now: number }) {
         <div className="kpi-head">
           <strong>{u.cur}</strong>
           <span className="muted small">w toku · porównanie: {prevName}</span>
+          <span className="muted small" title="Raty, ubezpieczenie, pensje i diety księgują się o północy za dobę, która minęła (w historii: „00:00 · za …”)">
+            w kosztach stałe narosłe od północy ≈ {fmtMoney(accruedSum)}
+          </span>
         </div>
         <Kpi label="Przychody" value={cur.income} prev={prev.income} fmt={fmtMoney} />
-        <Kpi label="Koszty" value={cur.costs} prev={prev.costs} fmt={fmtMoney} upIsGood={false} />
+        <Kpi
+          label="Koszty"
+          value={cur.costs}
+          prev={prev.costs}
+          fmt={fmtMoney}
+          upIsGood={false}
+          hint={`Paliwo i kary okresu plus koszty stałe: zaksięgowane za pełne doby i narosłe od dzisiejszej północy (≈ ${fmtMoney(accruedSum)}). Operacje z 00:00 dotyczą doby poprzedniej.`}
+        />
         <Kpi label="Wynik" value={cur.result} prev={prev.result} fmt={fmtMoney} />
         <Kpi label="Dostarczone zlecenia" value={cur.delivered} prev={prev.delivered} fmt={String} />
         <Kpi label="Spóźnione" value={cur.late} prev={prev.late} fmt={String} upIsGood={false} />

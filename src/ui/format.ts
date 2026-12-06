@@ -18,6 +18,10 @@ export const fmtDateTime = (ms: number) => DATE_TIME.format(ms)
 
 export const fmtTime = (ms: number) => TIME.format(ms)
 
+const WEEKDAYS = ['niedz.', 'pon.', 'wt.', 'śr.', 'czw.', 'pt.', 'sob.']
+/** Skrót dnia tygodnia, np. „pon.”. */
+export const fmtWeekday = (ms: number) => WEEKDAYS[new Date(ms).getDay()]
+
 /** Data z rokiem, np. „06.12.2031” (umowy, zakupy). */
 export const fmtDate = (ms: number) => FULL_DATE.format(ms)
 

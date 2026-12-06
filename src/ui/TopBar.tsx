@@ -1,5 +1,5 @@
 import { useGame, useGameNow } from '../store/game'
-import { fmtDateTime, fmtMoney } from './format'
+import { fmtDateTime, fmtMoney, fmtWeekday } from './format'
 import { useTheme } from './theme'
 
 const SPEEDS = [
@@ -24,7 +24,9 @@ export function TopBar() {
       <span className={balance < 0 ? 'balance negative' : 'balance'} title="Saldo">
         {fmtMoney(balance)}
       </span>
-      <span className="clock">{fmtDateTime(now)}</span>
+      <span className="clock">
+        {fmtWeekday(now)} {fmtDateTime(now)}
+      </span>
       <div className="speeds">
         {SPEEDS.map((s) => (
           <button

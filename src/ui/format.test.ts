@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { timeRange } from './format'
+import { fmtWeekday, timeRange } from './format'
 
 // Niedziela 6 grudnia 2026, 20:00.
 const NOW = new Date(2026, 11, 6, 20).getTime()
@@ -14,5 +14,12 @@ describe('timeRange (filtr załadunku)', () => {
   })
   it('„do” przed „od” wypada następnego dnia', () => {
     expect(timeRange(NOW, 1, '22:00', '06:00')).toEqual([at(7, 22), at(8, 6)])
+  })
+})
+
+describe('dzień tygodnia', () => {
+  it('skróty od poniedziałku do niedzieli', () => {
+    const days = Array.from({ length: 7 }, (_, i) => fmtWeekday(new Date(2026, 10, 30 + i, 12).getTime()))
+    expect(days).toEqual(['pon.', 'wt.', 'śr.', 'czw.', 'pt.', 'sob.', 'niedz.'])
   })
 })

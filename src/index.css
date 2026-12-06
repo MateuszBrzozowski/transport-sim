@@ -187,6 +187,10 @@ button.danger:hover { background: var(--danger-soft); }
 button.link { border: 0; background: none; padding: 0; color: var(--accent-text); font-weight: 600; text-align: left; }
 button.link:hover { text-decoration: underline; background: none; }
 .job { border-top: 1px solid var(--line); margin-top: 8px; }
+ol.queue { list-style: none; margin: 0; padding: 0; }
+.job-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; font-weight: 700; }
+.job-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.job p { margin: 4px 0; }
 .notice-warn { background: var(--danger-soft); border-color: var(--danger); }
 .notice-warn .notice-text { color: var(--danger-strong); }
 .events li.warn { color: var(--danger-text); }

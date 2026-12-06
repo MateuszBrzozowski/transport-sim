@@ -2,6 +2,7 @@ import { type ReactNode, useState } from 'react'
 import { cancelTerms, findJob, lateness, orderStage, planLateness } from '../sim/contract'
 import { buildPhases, jobEndsAt, queueEnd, vehicleView } from '../sim/job'
 import { REACH_NAMES, isOnMarket, offerById } from '../sim/market'
+import { firstMovable, orderLegs } from '../sim/queue'
 import type { Job, Offer, Order, Phase, Trailer, Vehicle } from '../sim/types'
 import {
   CLASS_NAMES,
@@ -154,8 +155,9 @@ function OrderActions({ order, now }: { order: Order; now: number }) {
   const cancel = useGame((s) => s.cancelOrder)
   const terms = cancelTerms(order, vehicles, now)
   if (!terms.allowed) return null
+  const queueBusy = useGame((s) => s.queueBusy)
   const found = order.status === 'assigned' ? findJob(order, vehicles) : null
-  const later = found ? found.vehicle.jobs.length - found.jobIndex - 1 : 0
+  const busy = !!found && queueBusy.includes(found.vehicle.id)
   const onCancel = () => {
     const msg = terms.free
       ? 'Zrezygnować ze zlecenia? Wróci na giełdę, bez kosztów.'
@@ -166,15 +168,11 @@ function OrderActions({ order, now }: { order: Order; now: number }) {
     <>
       <div className="actions">
         {found && (
-          <button
-            onClick={() =>
-              (later === 0 || confirm(`Z kolejki ${found.vehicle.name} zejdą też ${later} kolejne zadania. Dalej?`)) && unassign(order.id)
-            }
-          >
+          <button disabled={busy} onClick={() => unassign(order.id)} title="Zlecenie wraca do „przyjęte”; dalsze zadania pojazdu zostaną przeliczone">
             Cofnij przydział
           </button>
         )}
-        <button className={terms.free ? '' : 'danger'} onClick={onCancel}>
+        <button className={terms.free ? '' : 'danger'} disabled={busy} onClick={onCancel}>
           {terms.free ? 'Zrezygnuj' : 'Zrezygnuj (kara)'}
         </button>
       </div>
@@ -192,6 +190,7 @@ function Assign({ order, now }: { order: Order; now: number }) {
   const vehicles = useGame((s) => s.vehicles)
   const trailers = useGame((s) => s.trailers)
   const plan = useGame((s) => s.plan)
+  const queueBusy = useGame((s) => s.queueBusy)
   const planVehicle = useGame((s) => s.planVehicle)
   const confirmPlan = useGame((s) => s.confirmPlan)
   const aToB = plan?.orderId === order.id ? plan.aToB : null
@@ -211,13 +210,7 @@ function Assign({ order, now }: { order: Order; now: number }) {
   let preview: { phases: Phase[]; job: Job } | null = null
   if (planned && toA?.status === 'ready' && aToB?.status === 'ready') {
     const from = queueEnd(planned, now)
-    const phases = buildPhases(from.at, from.pos, [
-      { kind: 'drive', label: `Dojazd do: ${order.from.name}`, route: routeFor(planned, toA.value) },
-      { kind: 'wait', label: 'Oczekiwanie na okno załadunku', until: order.loadFrom },
-      { kind: 'load', label: `Załadunek: ${order.from.name}`, durationS: order.loadS },
-      { kind: 'drive', label: `Transport do: ${order.to.name}`, route: routeFor(planned, aToB.value) },
-      { kind: 'unload', label: `Rozładunek: ${order.to.name}`, durationS: order.unloadS },
-    ])
+    const phases = buildPhases(from.at, from.pos, orderLegs(order, routeFor(planned, toA.value), routeFor(planned, aToB.value)))
     preview = { phases, job: { kind: 'order', orderId: order.id, phases, endPlaceName: order.to.name } }
   }
   const late = preview ? planLateness(order, preview.job) : null
@@ -229,8 +222,8 @@ function Assign({ order, now }: { order: Order; now: number }) {
     <>
       <h3>Przydziel pojazd</h3>
       <p className="hint">
-        Pojazdy w obecnym zestawie, od końca ich kolejki zadań. Kolejność: szacowany przyjazd na załadunek (z odległości w linii
-        prostej, dokładny czas po wybraniu).
+        Pojazdy w obecnym zestawie, także zajęte: zlecenie trafi na koniec ich kolejki (kolejność zmienisz w panelu pojazdu).
+        Kolejność listy: szacowany przyjazd na załadunek (z odległości w linii prostej, dokładny czas po wybraniu).
       </p>
       {fits.length === 0 && <p className="hint">Żaden pojazd w obecnym zestawie nie pasuje.</p>}
       <ul className="list">
@@ -238,7 +231,7 @@ function Assign({ order, now }: { order: Order; now: number }) {
           <li key={v.id}>
             <button
               className={plan?.vehicleId === v.id ? 'row active' : 'row'}
-              disabled={aToB?.status !== 'ready'}
+              disabled={aToB?.status !== 'ready' || queueBusy.includes(v.id)}
               onClick={() => planVehicle(v.id)}
             >
               <strong>
@@ -246,7 +239,8 @@ function Assign({ order, now }: { order: Order; now: number }) {
                 {t && ` + ${t.name}`} <small>{t ? trailerModel(t).name : vehicleModel(v).name}</small>
               </strong>
               <span>
-                {v.jobs.length === 0 ? 'wolny teraz' : `wolny od ${fmtWhen(from.at, now)}`}, {from.atBase ? 'w bazie' : `okolice: ${from.locName}`}
+                {v.jobs.length === 0 ? 'wolny teraz' : `w kolejce ${v.jobs.length} · wolny od ${fmtWhen(from.at, now)}`},{' '}
+                {from.atBase ? 'w bazie' : `okolice: ${from.locName}`}
                 {t && t.id !== v.trailerId && ` · po podpięciu ${t.name}`}
               </span>
               <span className={estArrival > order.loadTo ? 'error' : ''}>
@@ -321,7 +315,7 @@ function Assign({ order, now }: { order: Order; now: number }) {
           {late.load && <p className="error">Pojazd nie zdąży na okno załadunku: zlecenie będzie spóźnione.</p>}
           {!late.load && late.delivery && <p className="error">Rozładunek po terminie.</p>}
           <div className="actions">
-            <button className="primary" onClick={confirmPlan}>
+            <button className="primary" disabled={queueBusy.includes(planned!.id)} onClick={confirmPlan}>
               {planned!.jobs.length ? 'Dodaj do kolejki' : 'Wyślij'}
             </button>
           </div>
@@ -418,21 +412,12 @@ function PhaseList({ phases, now, preview }: { phases: Phase[]; now: number; pre
 function VehicleDetails({ id }: { id: string }) {
   const now = useGameNow()
   const v = useGame((s) => s.vehicles.find((x) => x.id === id))
-  const orders = useGame((s) => s.orders)
   const trailers = useGame((s) => s.trailers)
-  const selectOrder = useGame((s) => s.selectOrder)
   const selectTrailer = useGame((s) => s.selectTrailer)
-  const cancelJob = useGame((s) => s.cancelJob)
   if (!v) return null
   const view = vehicleView(v, now)
   const model = vehicleModel(v)
   const trailer = trailers.find((t) => t.id === v.trailerId) ?? null
-  const jobTitle = (j: Job) => {
-    const o = orders.find((x) => x.id === j.orderId)
-    if (o) return `Zlecenie #${o.no}: ${o.from.name} → ${o.to.name}`
-    if (j.kind === 'trailer') return `Jazda po naczepę ${trailers.find((t) => t.id === j.trailerId)?.name ?? ''}`
-    return 'Powrót do bazy'
-  }
 
   return (
     <section className="card">
@@ -455,39 +440,102 @@ function VehicleDetails({ id }: { id: string }) {
         </span>
       </p>
       <p className={`status status-${view.mode}`}>{view.label}</p>
-      {v.jobs.map((j, i) => (
-        <div key={i} className="job">
-          <h3>
-            {j.orderId ? (
-              <button className="link" onClick={() => selectOrder(j.orderId!)}>
-                {jobTitle(j)}
-              </button>
-            ) : (
-              <>
-                {jobTitle(j)}{' '}
-                <button className="link" onClick={() => (i === v.jobs.length - 1 || confirm('Z kolejki zejdą też kolejne zadania. Dalej?')) && cancelJob(v.id, i)}>
-                  odwołaj
-                </button>
-              </>
-            )}
-            {i > 0 && <span className="muted"> · start {fmtWhen(j.phases[0].startAt, now)}</span>}
-          </h3>
-          {i === 0 ? (
-            <>
-              <div className="progress">
-                <div style={{ width: `${view.jobProgress * 100}%` }} />
-              </div>
-              <PhaseList phases={j.phases} now={now} />
-            </>
-          ) : (
-            <p className="muted">koniec {fmtWhen(jobEndsAt(j), now)}</p>
-          )}
-        </div>
-      ))}
+      {v.jobs.length > 0 && <JobQueue v={v} now={now} progress={view.jobProgress} />}
       {v.jobs.length === 0 && <p className="hint">Wybierz zlecenie w „Moje zlecenia”, żeby przydzielić pojazd.</p>}
       {vehicleModel(v).cls === 'tractor' && <TrailerPicker v={v} />}
       <ReturnToBase v={v} now={now} />
     </section>
+  )
+}
+
+/**
+ * Kolejka zadań pojazdu. Zadania, które się jeszcze nie zaczęły, można przestawiać i zdejmować:
+ * dojazdy liczą się wtedy od nowa (serwer tras), reszta etapów zostaje.
+ */
+function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: number }) {
+  const orders = useGame((s) => s.orders)
+  const trailers = useGame((s) => s.trailers)
+  const busy = useGame((s) => s.queueBusy.includes(v.id))
+  const selectOrder = useGame((s) => s.selectOrder)
+  const cancelJob = useGame((s) => s.cancelJob)
+  const moveJob = useGame((s) => s.moveJob)
+  const keep = firstMovable(v, now)
+  const title = (j: Job, o: Order | null) => {
+    if (o) return `#${o.no}: ${o.from.name} → ${o.to.name}`
+    if (j.kind === 'trailer') return `Jazda po naczepę ${trailers.find((t) => t.id === j.trailerId)?.name ?? ''}`
+    return 'Powrót do bazy'
+  }
+  const remove = (i: number, o: Order | null) => {
+    const started = i < keep
+    const msg = started
+      ? `Zdjąć trwające zadanie? Pojazd zatrzyma się tam, gdzie jest${o ? ', zlecenie wróci do „przyjęte”' : ''}.`
+      : o
+        ? `Zdjąć zlecenie #${o.no} z kolejki? Wróci do „przyjęte”.`
+        : null
+    if (!msg || confirm(msg)) cancelJob(v.id, i)
+  }
+
+  return (
+    <>
+      <h3>
+        Kolejka zadań ({v.jobs.length}){busy && <span className="muted"> · przeliczam trasy dojazdów…</span>}
+      </h3>
+      {v.jobs.length - keep > 1 && <p className="hint">Zadania, które się jeszcze nie zaczęły, możesz przestawiać strzałkami. Dojazdy przeliczą się od nowa.</p>}
+      <ol className="queue">
+        {v.jobs.map((j, i) => {
+          const o = j.orderId ? (orders.find((x) => x.id === j.orderId) ?? null) : null
+          const late = o ? planLateness(o, j) : null
+          const load = j.phases.find((p) => p.kind === 'load')
+          const loaded = j.kind === 'order' && !!load && now >= load.startAt
+          const started = i < keep
+          return (
+            <li key={`${j.orderId ?? j.kind}-${j.phases[0].startAt}`} className="job">
+              <div className="job-head">
+                {o ? (
+                  <button className="link" onClick={() => selectOrder(o.id)}>
+                    {title(j, o)}
+                  </button>
+                ) : (
+                  <span>{title(j, o)}</span>
+                )}
+                <span className="job-actions">
+                  {!started && (
+                    <>
+                      <button className="mini" title="Wcześniej" disabled={busy || i - 1 < keep} onClick={() => moveJob(v.id, i, -1)}>
+                        ↑
+                      </button>
+                      <button className="mini" title="Później" disabled={busy || i + 1 >= v.jobs.length} onClick={() => moveJob(v.id, i, 1)}>
+                        ↓
+                      </button>
+                    </>
+                  )}
+                  {!loaded && (
+                    <button className="mini" title="Zdejmij z kolejki" disabled={busy} onClick={() => remove(i, o)}>
+                      ✕
+                    </button>
+                  )}
+                </span>
+              </div>
+              {started && i === 0 ? (
+                <>
+                  <div className="progress">
+                    <div style={{ width: `${progress * 100}%` }} />
+                  </div>
+                  <PhaseList phases={j.phases} now={now} />
+                </>
+              ) : (
+                <p className="muted">
+                  start {fmtWhen(j.phases[0].startAt, now)}
+                  {load && ` · załadunek ${fmtWhen(load.startAt, now)}`} · koniec {fmtWhen(jobEndsAt(j), now)}
+                </p>
+              )}
+              {late?.load && <p className="error">Nie zdąży na okno załadunku (do {fmtWhen(o!.loadTo, now)}).</p>}
+              {!late?.load && late?.delivery && <p className="error">Rozładunek po terminie (do {fmtWhen(o!.deliverBy, now)}).</p>}
+            </li>
+          )
+        })}
+      </ol>
+    </>
   )
 }
 

@@ -17,6 +17,7 @@ import {
   jobLatePenalty,
 } from '../sim/money'
 import { isOnMarket, offerById } from '../sim/market'
+import { approachNeeds, firstMovable, orderLegs, rebuildQueue } from '../sim/queue'
 import type { GameEvent, Job, LngLat, Offer, Order, Place, Route, Trailer, Vehicle } from '../sim/types'
 import { capacityOf, cannotCarry, coupleTrailer, isIdleTractor, isTrailerFree, routeFor, samePlace, swapTrailer } from '../sim/vehicles'
 
@@ -79,6 +80,8 @@ interface GameState {
   selection: Selection
   plan: Plan | null
   notices: Notice[]
+  /** Pojazdy, których kolejka jest właśnie przeliczana (trasy dojazdów z serwera). */
+  queueBusy: string[]
 
   selectOffer(id: string): void
   selectOrder(id: string): void
@@ -108,8 +111,10 @@ interface GameState {
   setTrailer(vehicleId: string, trailerId: string | null): void
   /** Ciągnik bez zadań bierze naczepę: od ręki, gdy stoi przy niej, inaczej jedzie po nią (zadanie `trailer`). */
   fetchTrailer(vehicleId: string, trailerId: string): Promise<void>
-  /** Zdejmuje zadanie z kolejki pojazdu (i wszystkie po nim); zlecenia z nich wracają do „przyjęte”. */
+  /** Zdejmuje zadanie z kolejki pojazdu; dalsze zadania układa od nowa (zlecenie zdjętego zadania wraca do „przyjęte”). */
   cancelJob(vehicleId: string, jobIndex: number): void
+  /** Przesuwa niezaczęte zadanie w kolejce pojazdu o `delta` miejsc; dojazdy liczy od nowa. */
+  moveJob(vehicleId: string, jobIndex: number, delta: number): Promise<void>
   setSpeed(speed: number): void
   settle(gameNow: number): void
   dismissNotice(id: number): void
@@ -155,6 +160,7 @@ function initialState(now: number) {
     selection: null as Selection,
     plan: null as Plan | null,
     notices: [] as Notice[],
+    queueBusy: [] as string[],
   }
 }
 
@@ -212,13 +218,69 @@ export const useGame = create<GameState>()(
           set({ orders: get().orders.map((o) => (o.id === order.id ? { ...o, status: 'accepted', vehicleId: null } : o)) })
           return true
         }
-        if (isLoaded(found.job, now)) return false
-        cutVehicleQueue(found.vehicle, found.jobIndex, now, order.id)
+        return dropJob(found.vehicle, found.jobIndex, now)
+      }
+
+      /**
+       * Zdejmuje jedno zadanie z kolejki. Zaczęte: pojazd zatrzymuje się tam, gdzie jest.
+       * Dalsze zadania schodzą na chwilę z kolejki i wracają ułożone od nowa (`requeue`).
+       */
+      const dropJob = (v: Vehicle, jobIndex: number, now: number): boolean => {
+        const job = v.jobs[jobIndex]
+        if (!job || (job.kind === 'order' && isLoaded(job, now))) return false
+        const rest = v.jobs.slice(jobIndex + 1)
+        cutVehicleQueue(v, jobIndex, now, job.orderId, true)
+        if (rest.length) void requeue(v.id, rest)
         return true
       }
 
+      const setBusy = (vehicleId: string, on: boolean) =>
+        set({ queueBusy: on ? [...get().queueBusy, vehicleId] : get().queueBusy.filter((x) => x !== vehicleId) })
+      const isBusy = (vehicleId: string) => get().queueBusy.includes(vehicleId)
+      const orderOf = (id: string) => get().orders.find((o) => o.id === id) ?? null
+      const findVehicle = (id: string) => get().vehicles.find((x) => x.id === id) ?? null
+
+      /** Dojazdy dla zadań `tail` za pierwszymi `keep` zadaniami pojazdu (już dla pojazdu). */
+      const fetchApproaches = (v: Vehicle, keep: number, tail: Job[], now: number) =>
+        Promise.all(approachNeeds(v, keep, tail, now).map(async (n) => n.ready ?? routeFor(v, await fetchRoute(n.from, n.to))))
+
+      /** Czy koniec pierwszych `keep` zadań jest tam, gdzie był (od tego miejsca liczyliśmy dojazdy). */
+      const sameStart = (before: Vehicle, keepBefore: number, after: Vehicle, keepAfter: number, now: number) => {
+        const a = queueEnd({ ...before, jobs: before.jobs.slice(0, keepBefore) }, now)
+        const b = queueEnd({ ...after, jobs: after.jobs.slice(0, keepAfter) }, now)
+        return samePlace(a.pos, b.pos) && a.trailerId === b.trailerId
+      }
+
+      /** Dopisuje zadania zdjęte z kolejki z powrotem na jej koniec, z nowymi dojazdami. */
+      const requeue = async (vehicleId: string, rest: Job[]) => {
+        const v = findVehicle(vehicleId)
+        if (!v) return
+        const nos = rest.flatMap((j) => (j.orderId ? [`#${orderOf(j.orderId)?.no}`] : []))
+        setBusy(vehicleId, true)
+        try {
+          const approaches = await fetchApproaches(v, v.jobs.length, rest, nowInGame())
+          const cur = findVehicle(vehicleId)
+          const now = nowInGame()
+          if (!cur || !sameStart(v, v.jobs.length, cur, cur.jobs.length, now)) throw new Error('kolejka pojazdu zmieniła się')
+          if (rest.some((j) => j.orderId && orderOf(j.orderId)?.status !== 'accepted')) throw new Error('zlecenie zmieniło stan')
+          const jobs = rebuildQueue(cur, cur.jobs.length, rest, approaches, orderOf, now)
+          const ids = new Set(rest.flatMap((j) => (j.orderId ? [j.orderId] : [])))
+          set({
+            vehicles: get().vehicles.map((x) => (x.id === vehicleId ? { ...cur, jobs } : x)),
+            orders: get().orders.map((o) => (ids.has(o.id) ? { ...o, status: 'assigned', vehicleId } : o)),
+          })
+          if (nos.length) log({ at: now, text: `${v.name}: dalsze zlecenia przeliczone od nowa (${nos.join(', ')})` })
+        } catch (e) {
+          const text = `${v.name}: nie udało się ułożyć dalszej kolejki (${errMsg(e)})${nos.length ? `, zlecenia ${nos.join(', ')} wróciły do „przyjęte”` : ''}`
+          log({ at: nowInGame(), warn: true, text })
+          set({ notices: [...get().notices, notify(text, 'warn', { kind: 'vehicle', id: vehicleId })].slice(-5) })
+        } finally {
+          setBusy(vehicleId, false)
+        }
+      }
+
       /** Tnie kolejkę pojazdu od `jobIndex`; zlecenia z wyciętych zadań wracają do „przyjęte”. */
-      const cutVehicleQueue = (v: Vehicle, jobIndex: number, now: number, mainOrderId: string | null) => {
+      const cutVehicleQueue = (v: Vehicle, jobIndex: number, now: number, mainOrderId: string | null, quiet = false) => {
         // Przerwana jazda: paliwo za przejechaną część.
         const started = v.jobs[jobIndex] && now >= jobStartsAt(v.jobs[jobIndex]) ? v.jobs[jobIndex] : null
         const fuel = started && fuelEntry(v, started, now, now)
@@ -230,7 +292,7 @@ export const useGame = create<GameState>()(
           orders: get().orders.map((o) => (released.has(o.id) ? { ...o, status: 'accepted', vehicleId: null } : o)),
         })
         const others = get().orders.filter((o) => released.has(o.id) && o.id !== mainOrderId)
-        if (others.length > 0) {
+        if (others.length > 0 && !quiet) {
           log({ at: now, warn: true, text: `${vehicle.name}: zdjęto też dalsze zlecenia z kolejki (${others.map((o) => `#${o.no}`).join(', ')})` })
         }
       }
@@ -328,7 +390,7 @@ export const useGame = create<GameState>()(
           if (plan?.aToB.status !== 'ready' || plan.toA?.status !== 'ready') return
           const order = orders.find((o) => o.id === plan.orderId)
           const v = get().vehicles.find((x) => x.id === plan.vehicleId)
-          if (!v || !order || order.status !== 'accepted') return
+          if (!v || !order || order.status !== 'accepted' || isBusy(v.id)) return
           const now = nowInGame()
           const from = queueEnd(v, now)
           if (plan.fromPos && (from.pos[0] !== plan.fromPos[0] || from.pos[1] !== plan.fromPos[1])) {
@@ -345,13 +407,7 @@ export const useGame = create<GameState>()(
             kind: 'order',
             orderId: order.id,
             endPlaceName: b,
-            phases: buildPhases(from.at, from.pos, [
-              { kind: 'drive', label: `Dojazd do: ${a}`, route: routeFor(v, plan.toA.value) },
-              { kind: 'wait', label: `Czeka na okno załadunku: ${a}`, until: order.loadFrom },
-              { kind: 'load', label: `Załadunek: ${a}`, durationS: order.loadS },
-              { kind: 'drive', label: `Transport do: ${b}`, route: routeFor(v, plan.aToB.value) },
-              { kind: 'unload', label: `Rozładunek: ${b}`, durationS: order.unloadS },
-            ]),
+            phases: buildPhases(from.at, from.pos, orderLegs(order, routeFor(v, plan.toA.value), routeFor(v, plan.aToB.value))),
           }
           const late = planLateness(order, job)
           const queued = v.jobs.length > 0
@@ -461,11 +517,42 @@ export const useGame = create<GameState>()(
         cancelJob: (vehicleId, jobIndex) => {
           const v = get().vehicles.find((x) => x.id === vehicleId)
           const job = v?.jobs[jobIndex]
-          if (!v || !job) return
+          if (!v || !job || isBusy(vehicleId)) return
           const now = nowInGame()
-          if (job.kind === 'order' && isLoaded(job, now)) return
-          cutVehicleQueue(v, jobIndex, now, null)
-          log({ at: now, text: `${v.name}: odwołano zadanie (${job.phases[0].label})` })
+          const order = job.orderId ? orderOf(job.orderId) : null
+          if (!dropJob(v, jobIndex, now)) return
+          log({ at: now, text: `${v.name}: ${order ? `zdjęto zlecenie #${order.no} z kolejki` : `odwołano zadanie (${job.phases[0].label})`}` })
+        },
+
+        moveJob: async (vehicleId, jobIndex, delta) => {
+          const v = findVehicle(vehicleId)
+          if (!v || isBusy(vehicleId)) return
+          const now = nowInGame()
+          const keep = firstMovable(v, now)
+          const to = jobIndex + delta
+          if (jobIndex < keep || to < keep || to >= v.jobs.length) return
+          const old = v.jobs.slice(keep)
+          const tail = [...old]
+          ;[tail[jobIndex - keep], tail[to - keep]] = [tail[to - keep], tail[jobIndex - keep]]
+          setBusy(vehicleId, true)
+          try {
+            const approaches = await fetchApproaches(v, keep, tail, now)
+            const cur = findVehicle(vehicleId)
+            const t = nowInGame()
+            // Przez czas wyznaczania tras kolejka mogła się zmienić (zadanie skończyło się albo zaczęło).
+            const keepNow = cur ? cur.jobs.length - old.length : -1
+            const unchanged =
+              cur && keepNow >= 0 && old.every((j, i) => cur.jobs[keepNow + i] === j) && firstMovable(cur, t) <= keepNow && sameStart(v, keep, cur, keepNow, t)
+            if (!unchanged) throw new Error('kolejka pojazdu zmieniła się w międzyczasie, spróbuj jeszcze raz')
+            set({ vehicles: get().vehicles.map((x) => (x.id === vehicleId ? { ...cur, jobs: rebuildQueue(cur, keepNow, tail, approaches, orderOf, t) } : x)) })
+            const moved = v.jobs[jobIndex]
+            const what = moved.orderId ? `zlecenie #${orderOf(moved.orderId)?.no}` : 'powrót do bazy'
+            log({ at: t, text: `${v.name}: ${what} ${delta < 0 ? 'wcześniej' : 'później'} w kolejce` })
+          } catch (e) {
+            set({ notices: [...get().notices, notify(`${v.name}: nie zmieniono kolejki (${errMsg(e)})`, 'warn', { kind: 'vehicle', id: vehicleId })].slice(-5) })
+          } finally {
+            setBusy(vehicleId, false)
+          }
         },
 
         setSpeed: (speed) => set({ clock: withSpeed(get().clock, speed, Date.now()) }),

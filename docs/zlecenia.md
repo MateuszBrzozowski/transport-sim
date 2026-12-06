@@ -39,13 +39,14 @@ na giełdzie ─(biorę)─▶ przyjęte ─(przydzielam pojazd)─▶ zaplanowa
 ```
 
 - **Przyjęte**: zlecenie gracza. Pojazd przydziela, kiedy chce.
-- **Kolejka zadań pojazdu**: zlecenie można przydzielić pojazdowi, który jeszcze jedzie. Dojazd do A liczy się od miejsca i czasu zakończenia jego ostatniego zadania.
+- **Kolejka zadań pojazdu**: zlecenie można przydzielić pojazdowi, który jeszcze jedzie (przydział po jednym zleceniu). Dojazd do A liczy się od miejsca i czasu zakończenia jego ostatniego zadania.
+- **Układanie kolejki** (panel pojazdu, `src/sim/queue.ts`): zadania, które się jeszcze nie zaczęły (zlecenia, powrót do bazy), przestawia się strzałkami. Od nowa liczą się tylko dojazdy (serwer tras), reszta etapów zostaje: okno załadunku, załadunek, trasa A→B, rozładunek. Przy każdym zadaniu widać start, załadunek, koniec i ostrzeżenie o spóźnieniu. Jazda po naczepę i trwające zadanie stoją. Później (etapy gry) ta funkcja może być odblokowywana; na razie jest dostępna od razu.
 - **Spóźnienie nie kasuje zlecenia.** Gdy minie okno załadunku, zlecenie jest „spóźnione”, ale dalej jest gracza i dalej da się je wykonać (spóźnione). Kara za spóźniony rozładunek: zob. „Pieniądze”.
 - **Rezygnacja**:
   - za darmo do `max(przyjęcie + 15 min, początek okna załadunku − 2 h)`; zlecenie wraca na giełdę, jeśli jeszcze nie minął jego czas życia (to jest „oddanie pomyłki”),
   - później: z **dużą karą** (zob. „Pieniądze”), tak żeby się nie opłacało; zlecenie przepada,
   - niemożliwa po załadunku.
-- **Cofnięcie przydziału** (bez rezygnacji): zlecenie wraca do „przyjęte”. Razem z nim zdejmowane są zadania zaplanowane po nim w kolejce tego pojazdu. Pojazd w drodze do A zatrzymuje się tam, gdzie jest.
+- **Cofnięcie przydziału** (bez rezygnacji) albo zdjęcie zadania z kolejki: zlecenie wraca do „przyjęte”. Dalsze zadania pojazdu zostają i układają się od nowa (dojazdy z serwera tras); gdyby się nie udało, ich zlecenia też wracają do „przyjęte” (z ostrzeżeniem). Pojazd w drodze do A zatrzymuje się tam, gdzie jest.
 
 ## Interfejs
 

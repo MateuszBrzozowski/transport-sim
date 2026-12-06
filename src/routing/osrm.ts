@@ -15,13 +15,29 @@ interface OsrmResponse {
   }[]
 }
 
-export async function fetchRoute(from: LngLat, to: LngLat): Promise<Route> {
-  const url =
-    `${OSRM_URL}/${from[0]},${from[1]};${to[0]},${to[1]}` +
-    '?overview=full&geometries=geojson&annotations=duration'
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`Serwer tras odpowiedział ${res.status}`)
-  return parseOsrm(await res.json())
+/** Odstęp między zapytaniami: serwer demo przyjmuje ok. 1 zapytanie na sekundę. */
+const GAP_MS = 1100
+let nextSlot = 0
+const cache = new Map<string, Promise<Route>>()
+const CACHE_MAX = 200
+
+/** Trasa samochodowa z OSRM (surowa, profil osobowy). Zapytania idą po kolei, powtórki z pamięci. */
+export function fetchRoute(from: LngLat, to: LngLat): Promise<Route> {
+  const key = `${from[0]},${from[1]};${to[0]},${to[1]}`
+  const hit = cache.get(key)
+  if (hit) return hit
+  const now = Date.now()
+  const wait = Math.max(0, nextSlot - now)
+  nextSlot = Math.max(now, nextSlot) + GAP_MS
+  const promise = new Promise((r) => setTimeout(r, wait)).then(async () => {
+    const res = await fetch(`${OSRM_URL}/${key}?overview=full&geometries=geojson&annotations=duration`)
+    if (!res.ok) throw new Error(`Serwer tras odpowiedział ${res.status}`)
+    return parseOsrm(await res.json())
+  })
+  cache.set(key, promise)
+  promise.catch(() => cache.delete(key))
+  if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!)
+  return promise
 }
 
 export function parseOsrm(json: OsrmResponse): Route {

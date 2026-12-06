@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest'
+import { buildPhases, jobEndsAt, jobStartsAt, queueEnd } from './job'
+import { type OrderTimes, approachNeeds, firstMovable, orderLegs, rebuildQueue, stayRoute } from './queue'
+import type { Job, LngLat, Route, Vehicle } from './types'
+
+const line = (from: LngLat, to: LngLat, durationS: number): Route => ({
+  coords: [from, to],
+  cumTime: [0, durationS],
+  distanceM: 1000,
+  durationS,
+})
+
+const T0 = 1_000_000
+const s = (sec: number) => T0 + sec * 1000
+const P: Record<string, LngLat> = { start: [0, 0], a1: [0, 1], b1: [1, 1], a2: [2, 2], b2: [3, 3], a3: [4, 4], b3: [5, 5] }
+
+const order = (id: string, a: LngLat, b: LngLat, loadFrom = 0): OrderTimes & { id: string; ab: Route } => ({
+  id,
+  from: { townId: id + 'a', name: id + 'A', pos: a },
+  to: { townId: id + 'b', name: id + 'B', pos: b },
+  loadFrom,
+  loadS: 10,
+  unloadS: 10,
+  ab: line(a, b, 100),
+})
+const o1 = order('o1', P.a1, P.b1)
+const o2 = order('o2', P.a2, P.b2)
+const o3 = order('o3', P.a3, P.b3, s(2000))
+const orders = new Map([o1, o2, o3].map((o) => [o.id, o]))
+const orderOf = (id: string) => orders.get(id) ?? null
+
+/** Kolejka z dojazdami po 50 s, ułożona jedno po drugim od T0. */
+function queue(list: (typeof o1)[]): Job[] {
+  const jobs: Job[] = []
+  let at = T0
+  let pos = P.start
+  for (const o of list) {
+    const phases = buildPhases(at, pos, orderLegs(o, line(pos, o.from.pos, 50), o.ab))
+    const job: Job = { kind: 'order', orderId: o.id, endPlaceName: o.to.name, phases }
+    jobs.push(job)
+    at = jobEndsAt(job)
+    pos = o.to.pos
+  }
+  return jobs
+}
+
+const van = (jobs: Job[]): Vehicle => ({ id: 'v', name: 'V', model: 'van', trailerId: null, pos: P.start, atBase: false, locName: '', jobs, loggedPhase: 0 })
+
+describe('firstMovable', () => {
+  it('trwające zadanie stoi, niezaczęte można przestawiać', () => {
+    const v = van(queue([o1, o2, o3]))
+    expect(firstMovable(v, s(10))).toBe(1)
+    expect(firstMovable(v, s(-1))).toBe(0)
+  })
+
+  it('jazda po naczepę zawsze stoi', () => {
+    const jobs = queue([o1, o2])
+    const trailerJob: Job = { ...jobs[0], kind: 'trailer', orderId: null, trailerId: 't' }
+    expect(firstMovable(van([trailerJob, jobs[1]]), s(-1))).toBe(1)
+  })
+})
+
+describe('approachNeeds', () => {
+  it('bez zmiany kolejności używa dotychczasowych dojazdów', () => {
+    const v = van(queue([o1, o2, o3]))
+    const needs = approachNeeds(v, 1, v.jobs.slice(1), s(10))
+    expect(needs.every((n) => n.ready)).toBe(true)
+  })
+
+  it('po zamianie trzeba wyznaczyć dojazdy od nowych miejsc startu', () => {
+    const v = van(queue([o1, o2, o3]))
+    const needs = approachNeeds(v, 1, [v.jobs[2], v.jobs[1]], s(10))
+    expect(needs.map((n) => [n.from, n.to, !!n.ready])).toEqual([
+      [P.b1, P.a3, false],
+      [P.b3, P.a2, false],
+    ])
+  })
+
+  it('gdy pojazd stoi u celu, dojazd jest zerowy', () => {
+    const v = van(queue([o1]))
+    const atA = order('x', P.b1, P.b2)
+    const job = queue([atA])[0]
+    const [need] = approachNeeds(v, 1, [job], s(10))
+    expect(need.ready).toEqual(stayRoute(P.b1))
+  })
+})
+
+describe('rebuildQueue', () => {
+  it('układa zadania od nowa jedno po drugim, z oknem załadunku', () => {
+    const v = van(queue([o1, o2, o3]))
+    const now = s(10)
+    const tail = [v.jobs[2], v.jobs[1]]
+    const approaches = approachNeeds(v, 1, tail, now).map((n) => n.ready ?? line(n.from, n.to, 70))
+    const jobs = rebuildQueue(v, 1, tail, approaches, orderOf, now)
+    expect(jobs.map((j) => j.orderId)).toEqual(['o1', 'o3', 'o2'])
+    expect(jobs[0]).toBe(v.jobs[0])
+    // o3 startuje po o1 i czeka na swoje okno załadunku.
+    expect(jobStartsAt(jobs[1])).toBe(jobEndsAt(jobs[0]))
+    expect(jobs[1].phases.find((p) => p.kind === 'load')!.startAt).toBe(s(2000))
+    expect(jobStartsAt(jobs[2])).toBe(jobEndsAt(jobs[1]))
+    // Trasa A→B zostaje ta sama, dojazd nowy.
+    const drives = jobs[2].phases.filter((p) => p.kind === 'drive')
+    expect(drives.map((p) => p.kind === 'drive' && p.route.coords[0])).toEqual([P.b3, P.a2])
+    expect(queueEnd({ ...v, jobs }, now).pos).toEqual(P.b2)
+  })
+
+  it('zdjęcie zadania ze środka nie kasuje kolejnych', () => {
+    const v = van(queue([o1, o2, o3]))
+    const now = s(10)
+    const tail = [v.jobs[2]]
+    const approaches = approachNeeds(v, 1, tail, now).map((n) => n.ready ?? line(n.from, n.to, 70))
+    const jobs = rebuildQueue(v, 1, tail, approaches, orderOf, now)
+    expect(jobs.map((j) => j.orderId)).toEqual(['o1', 'o3'])
+    expect(jobs[1].phases[0].kind === 'drive' && jobs[1].phases[0].route.coords[0]).toEqual(P.b1)
+  })
+
+  it('zadanie nie startuje w przeszłości', () => {
+    const v = van(queue([o1, o2]))
+    const now = s(5000)
+    const jobs = rebuildQueue(v, 0, [v.jobs[1]], [line(P.start, P.a2, 50)], orderOf, now)
+    expect(jobStartsAt(jobs[0])).toBe(now)
+  })
+})

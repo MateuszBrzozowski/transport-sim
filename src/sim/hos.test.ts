@@ -91,3 +91,34 @@ describe('czas pracy kierowcy', () => {
     expect(restBeforeWork(h, 3 * H)).toBe('daily')
   })
 })
+
+describe('dzień pracy (24 h na odpoczynek dobowy)', () => {
+  // Jak w grze: dzień od 6:00, ok. 7 h jazdy z przerwą, czekanie i rozładunek do 20:01, dojazd 20 min.
+  const day = () => {
+    const D6 = new Date(2026, 11, 2, 6).getTime()
+    let h = advance(freshHos(D6), 4.5 * H, 'drive')
+    h = advance(h, BREAK, 'idle')
+    h = advance(h, 2.6 * H, 'drive')
+    h = advance(h, new Date(2026, 11, 2, 19, 16).getTime() - h.at, 'idle') // postój < 9 h nie kończy dnia
+    h = advance(h, 45 * MIN, 'work') // rozładunek do 20:01
+    return advance(h, 20 * MIN, 'drive') // dojazd na załadunek, 20:21
+  }
+
+  it('podsumowanie pokazuje początek dnia i najpóźniejszy odpoczynek (15 h przy skróconym)', () => {
+    const s = hosSummary(day())
+    expect(s.dayStart).toBe(new Date(2026, 11, 2, 6).getTime())
+    expect(s.dutyEndAt).toBe(new Date(2026, 11, 2, 21).getTime())
+    expect(s.dutyRestMs).toBe(REDUCED_REST)
+    expect(s.dayDriveMs).toBeLessThan(7.5 * H)
+  })
+
+  it('załadunek, który przekroczyłby koniec dnia pracy, czeka na odpoczynek dobowy mimo zapasu jazdy', () => {
+    expect(restBeforeWork(day(), 30 * MIN)).toBe(null) // 20:21 + 30 min < 21:00
+    expect(restBeforeWork(day(), 45 * MIN)).toBe('daily') // 21:06 > 21:00
+  })
+
+  it('bez dnia pracy nie ma końca dnia', () => {
+    expect(hosSummary(freshHos(WED)).dayStart).toBe(null)
+    expect(hosSummary(freshHos(WED)).dutyEndAt).toBe(Infinity)
+  })
+})

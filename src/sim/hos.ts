@@ -151,8 +151,12 @@ export function advance(h: Hos, ms: number, act: Activity): Hos {
 /** Postój do chwili `t` (nic, gdy `t` już minęło). */
 export const idleUntil = (h: Hos, t: number) => (t > h.at ? advance(h, t - h.at, 'idle') : h)
 
-/** Koniec dnia pracy: odpoczynek dobowy musi się zmieścić w 24 h od jego początku. */
-function dutyEnd(h: Hos): number {
+/**
+ * Koniec dnia pracy: najpóźniejsza chwila rozpoczęcia odpoczynku dobowego, bo musi się on zmieścić w 24 h
+ * od początku dnia pracy (od końca poprzedniego odpoczynku). Przy skróconym (9 h) dzień trwa do 15 h, przy pełnym do 13 h,
+ * licząc jazdę, załadunki, rozładunki i postoje krótsze niż odpoczynek.
+ */
+export function dutyEnd(h: Hos): number {
   if (h.dayStart === null) return Infinity
   return h.dayStart + 24 * H - (h.reducedUsed < REDUCED_MAX ? REDUCED_REST : DAILY_REST)
 }
@@ -250,6 +254,12 @@ export interface HosSummary {
   weeklyDueAt: number
   extLeft: number
   reducedLeft: number
+  /** Początek dnia pracy (null: po odpoczynku dobowym, jeszcze nie zaczął). */
+  dayStart: number | null
+  /** Najpóźniej od tej chwili odpoczynek dobowy (koniec dnia pracy); Infinity, gdy dzień się nie zaczął. */
+  dutyEndAt: number
+  /** Ile potrwa ten odpoczynek: 9 h (skrócony, póki są) albo 11 h. */
+  dutyRestMs: number
 }
 
 export function hosSummary(h0: Hos): HosSummary {
@@ -263,5 +273,8 @@ export function hosSummary(h0: Hos): HosSummary {
     weeklyDueAt: h.weeklyRestEnd + WEEKLY_DUE,
     extLeft: Math.max(0, EXT_PER_WEEK - h.extUsed),
     reducedLeft: Math.max(0, REDUCED_MAX - h.reducedUsed),
+    dayStart: h.dayStart,
+    dutyEndAt: dutyEnd(h),
+    dutyRestMs: h.reducedUsed < REDUCED_MAX ? REDUCED_REST : DAILY_REST,
   }
 }

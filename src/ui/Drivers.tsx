@@ -35,10 +35,23 @@ export function HosInfo({ d, now }: { d: Driver; now: number }) {
   )
   return (
     <dl>
-      <dt>Jazda dziś</dt>
+      <dt title="Od końca ostatniego odpoczynku dobowego">Jazda w dniu pracy</dt>
       <dd>
         {hrs(s.dayDriveMs)} z {hrs(s.dayLimitMs)}
         {bar(s.dayDriveMs, s.dayLimitMs)}
+      </dd>
+      <dt title="Odpoczynek dobowy musi się zmieścić w 24 h od początku dnia pracy; liczą się jazda, załadunki, rozładunki i krótsze postoje">
+        Dzień pracy
+      </dt>
+      <dd>
+        {s.dayStart === null ? (
+          'nie zaczął (po odpoczynku dobowym)'
+        ) : (
+          <>
+            od {fmtWhen(s.dayStart, now)}, odpoczynek dobowy ({hrs(s.dutyRestMs)}) najpóźniej od {fmtWhen(s.dutyEndAt, now)}
+            {bar(now - s.dayStart, s.dutyEndAt - s.dayStart)}
+          </>
+        )}
       </dd>
       <dt>Bez przerwy</dt>
       <dd>

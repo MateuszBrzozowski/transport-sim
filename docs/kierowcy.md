@@ -20,6 +20,8 @@ Gra sama wstawia przerwy i odpoczynki do planu zadania, a terminy i spóźnienia
 - Dzienna jazda trwa do 9 h, dwa razy w tygodniu do 10 h. Gra korzysta z 10 h, dopóki może.
 - Odpoczynek dobowy trwa 11 h. Do 3 razy między odpoczynkami tygodniowymi można go skrócić do 9 h; skrócony gra stosuje tylko wtedy, gdy bez niego dzień pracy nie zmieściłby się w 24 h.
 - Odpoczynek dobowy musi się zmieścić w 24 h od początku dnia pracy. Załadunek albo rozładunek, który by się nie zmieścił, czeka na odpoczynek (osobny etap).
+  - Dzień pracy trwa więc najwyżej 15 h (przy skróconym odpoczynku) albo 13 h (przy pełnym), licząc od pierwszej jazdy albo pracy po odpoczynku dobowym. Wliczają się jazda, załadunki, rozładunki i wszystkie postoje krótsze niż 9 h. Ten limit często kończy dzień wcześniej niż limit jazdy, np. po 7 h jazdy i długim czekaniu na okno.
+  - Gracz widzi go w panelu kierowcy („Dzień pracy: od …, odpoczynek dobowy najpóźniej od …”). Etap odpoczynku przed załadunkiem podaje ten powód, a w kolejce pojazdu przy „Nie zdąży na okno załadunku” widać, który odpoczynek blokuje.
 - Tygodniowo (od poniedziałku 00:00) jazda trwa do 56 h, a w dwóch kolejnych tygodniach do 90 h. Po wyczerpaniu limitu kierowca odpoczywa do poniedziałku.
 - Odpoczynek tygodniowy trwa 45 h i przypada najpóźniej po 6 dobach od poprzedniego. Na razie bez skróconego (24 h) i bez zakazu spędzania go w kabinie.
 - Każdy postój (czekanie na okno załadunku, stanie w bazie, wolny pojazd) liczy się jako odpoczynek.

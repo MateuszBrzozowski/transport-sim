@@ -1,4 +1,4 @@
-import { type Activity, type Hos, REST_NAMES, type RestKind, advance, idleUntil, planDrive, restBeforeWork, restLength } from './hos'
+import { type Activity, type Hos, REST_NAMES, type RestKind, advance, dutyEnd, idleUntil, planDrive, restBeforeWork, restLength } from './hos'
 import { bearingBetween, poseAt } from './movement'
 import type { DriveRest, Job, LngLat, Phase, Route, Vehicle } from './types'
 
@@ -42,7 +42,8 @@ export function buildPhases(startAt: number, start: LngLat, legs: Leg[], hos: Ho
       const need = h && restBeforeWork(h, workMs)
       if (h && need) {
         const ms = restLength(h, need)
-        phases.push({ kind: 'rest', rest: need, label: restLabel(need), pos, startAt: t, endAt: t + ms })
+        const label = need === 'daily' && h.dayStart !== null ? dutyRestLabel(h.dayStart, dutyEnd(h)) : restLabel(need)
+        phases.push({ kind: 'rest', rest: need, label, pos, startAt: t, endAt: t + ms })
         t += ms
         h = advance(h, ms, 'idle')
       }
@@ -55,6 +56,10 @@ export function buildPhases(startAt: number, start: LngLat, legs: Leg[], hos: Ho
 }
 
 export const restLabel = (kind: RestKind) => REST_NAMES[kind]
+
+/** Odpoczynek dobowy przed pracą, bo kończy się dzień pracy (24 h od jego początku minus odpoczynek). */
+export const dutyRestLabel = (dayStart: number, end: number) =>
+  `${REST_NAMES.daily}: dzień pracy od ${fmtClock(dayStart)}, odpoczynek najpóźniej od ${fmtClock(end)}`
 
 /** Odcinek czasu z rodzajem zajęcia kierowcy. */
 export interface Span {

@@ -578,7 +578,12 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
                   {load && ` · załadunek ${fmtWhen(load.startAt, now)}`} · koniec {fmtWhen(jobEndsAt(j), now)}
                 </p>
               )}
-              {late?.load && <p className="error">Nie zdąży na okno załadunku (do {fmtWhen(o!.loadTo, now)}).</p>}
+              {late?.load && (
+                <p className="error">
+                  Nie zdąży na okno załadunku (do {fmtWhen(o!.loadTo, now)}).
+                  {restBeforeLoad(j) && <span className="muted"> Przed załadunkiem: {restBeforeLoad(j)}.</span>}
+                </p>
+              )}
               {!late?.load && late?.delivery && <p className="error">Rozładunek po terminie (do {fmtWhen(o!.deliverBy, now)}).</p>}
             </li>
           )
@@ -586,6 +591,13 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
       </ol>
     </>
   )
+}
+
+/** Odpoczynek wstawiony tuż przed załadunkiem (powód spóźnienia), z godzinami. */
+function restBeforeLoad(j: Job): string | null {
+  const i = j.phases.findIndex((p) => p.kind === 'load')
+  const p = i > 0 ? j.phases[i - 1] : null
+  return p?.kind === 'rest' ? `${p.label.toLowerCase()} (${fmtTime(p.startAt)}–${fmtTime(p.endAt)})` : null
 }
 
 function ReturnToBase({ v, now }: { v: Vehicle; now: number }) {

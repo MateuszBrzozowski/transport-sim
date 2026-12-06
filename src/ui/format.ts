@@ -56,3 +56,25 @@ export const fmtMoney = (zl: number, sign = false) => `${sign && zl > 0 ? '+' : 
 
 /** Np. „4,85 zł/km”. */
 export const fmtRate = (zlPerKm: number) => `${RATE.format(zlPerKm)} zł/km`
+
+/**
+ * Przedział czasu `[od, do)` w dniu `dayOffset` (0 = dziś) między godzinami `from`–`to` („HH:MM”, puste = początek / koniec doby).
+ * Gdy „do” jest nie później niż „od”, „do” wypada następnego dnia (np. 22:00–06:00).
+ */
+export function timeRange(now: number, dayOffset: number, from: string, to: string): [number, number] {
+  const at = (hhmm: string, fallback: number) => {
+    const d = new Date(now)
+    d.setDate(d.getDate() + dayOffset)
+    const [h, m] = hhmm ? hhmm.split(':').map(Number) : [fallback, 0]
+    d.setHours(h, m, 0, 0)
+    return d.getTime()
+  }
+  const start = at(from, 0)
+  let end = at(to, 24)
+  if (end <= start) {
+    const d = new Date(end)
+    d.setDate(d.getDate() + 1)
+    end = d.getTime()
+  }
+  return [start, end]
+}

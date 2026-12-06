@@ -13,7 +13,7 @@ import { DataTable, type Column } from './DataTable'
 import { Filters, LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, trailerCapText, trailerStatus, useMarket } from './common'
 import { BasketTab, BasketToggle, TownLink } from './Basket'
 import { DriversTab } from './Drivers'
-import { fmtDuration, fmtMoney, fmtRate, fmtTons, fmtWhen, fmtWindow } from './format'
+import { fmtDuration, fmtMoney, fmtRate, fmtTons, fmtWhen, fmtWindow, timeRange } from './format'
 
 type Tab = 'market' | 'basket' | 'orders' | 'fleet' | 'finance'
 type Size = 'min' | 'mid' | 'max'
@@ -117,6 +117,10 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
   const [minT, setMinT] = useState('')
   const [maxT, setMaxT] = useState('')
   const [maxPal, setMaxPal] = useState('')
+  /** Termin załadunku: dzień (od dziś) i godziny; '' = kiedykolwiek. */
+  const [loadDay, setLoadDay] = useState<'' | '0' | '1' | '2'>('')
+  const [loadFromH, setLoadFromH] = useState('')
+  const [loadToH, setLoadToH] = useState('')
 
   const applyPreset = (i: number) => {
     const p = SIZE_PRESETS[i]
@@ -135,12 +139,18 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
     setMinT('')
     setMaxT('')
     setMaxPal('')
+    setLoadDay('')
+    setLoadFromH('')
+    setLoadToH('')
   }
   const tons = (v: string) => Number(v.replace(',', '.')) * 1000
 
   // Odległość A od bazy albo od najbliższego pojazdu (tam, gdzie skończy swoje zadania).
   const points: LngLat[] = distFrom === 'base' ? [base.pos] : vehicles.map((v) => queueEnd(v, now).pos)
   const distA = (o: Offer) => Math.min(...points.map((p) => km(p, o.from.pos)))
+
+  // Przedział, w którym ma się dać załadować: okno załadunku musi na niego zachodzić.
+  const loadRange = loadDay === '' ? null : timeRange(now, Number(loadDay), loadFromH, loadToH)
 
   const caps: Capacity[] = fleetCapacities(vehicles, trailers)
   const filtered = offers.filter(
@@ -150,7 +160,8 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
       (maxKm === '' || distA(o) <= Number(maxKm)) &&
       (minT === '' || o.weightKg >= tons(minT)) &&
       (maxT === '' || o.weightKg <= tons(maxT)) &&
-      (maxPal === '' || o.pallets <= Number(maxPal)),
+      (maxPal === '' || o.pallets <= Number(maxPal)) &&
+      (!loadRange || (o.loadTo >= loadRange[0] && o.loadFrom < loadRange[1])),
   )
 
   // Wyszukiwanie miasta: najpierw zlecenia z tym miastem, pod belką najbliższe okolice.
@@ -311,6 +322,22 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
         <label>
           palety do <input className="narrow" type="number" min={0} max={33} value={maxPal} onChange={(e) => setMaxPal(e.target.value)} placeholder="∞" />
         </label>
+        <label title="Pokazuje oferty, które da się załadować w tym czasie (okno załadunku zachodzi na podany przedział)">
+          załadunek{' '}
+          <select value={loadDay} onChange={(e) => setLoadDay(e.target.value as typeof loadDay)}>
+            <option value="">kiedykolwiek</option>
+            <option value="0">dziś</option>
+            <option value="1">jutro</option>
+            <option value="2">pojutrze</option>
+          </select>
+          {loadDay !== '' && (
+            <>
+              {' '}
+              od <input type="time" value={loadFromH} onChange={(e) => setLoadFromH(e.target.value)} /> do{' '}
+              <input type="time" value={loadToH} onChange={(e) => setLoadToH(e.target.value)} />
+            </>
+          )}
+        </label>
         <select className="preset" value="" onChange={(e) => applyPreset(Number(e.target.value))} title="Ustawia zabudowę, masę i palety jak ładowność pojazdu">
           <option value="">Pod pojazd…</option>
           {SIZE_PRESETS.map((p, i) => (
@@ -339,7 +366,7 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
           town
             ? {
                 label: near.length
-                  ? `W pobliżu: ${town.name} (do ${NEAR_KM} km, od najbliższych), ${near.length} ofert`
+                  ? `W pobliżu: ${town.name} (do ${NEAR_KM} km), ${near.length} najbliższych ofert`
                   : `W pobliżu: ${town.name}: brak ofert do ${NEAR_KM} km`,
                 rows: near,
               }

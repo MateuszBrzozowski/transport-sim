@@ -21,7 +21,7 @@ interface Props<T> {
   empty?: ReactNode
   /** Najwyżej tyle wierszy (po sortowaniu); reszta tylko w liczniku. */
   limit?: number
-  /** Druga sekcja pod belką, w kolejności podanej (bez sortowania). */
+  /** Druga sekcja pod belką, sortowana tak samo jak główna (bez sortowania: w kolejności podanej). */
   tail?: { label: ReactNode; rows: T[] } | null
 }
 
@@ -30,14 +30,15 @@ export function DataTable<T>(props: Props<T>) {
   const { rows, columns, rowKey, selectedKey, onRowClick, rowClass, initialSort, empty, limit, tail } = props
   const [sort, setSort] = useState(initialSort ?? null)
   const col = columns.find((c) => c.key === sort?.key)
-  const sorted =
+  const sortRows = (list: T[]) =>
     col?.sort && sort
-      ? [...rows].sort((a, b) => {
+      ? [...list].sort((a, b) => {
           const x = col.sort!(a)
           const y = col.sort!(b)
           return (x < y ? -1 : x > y ? 1 : 0) * sort.dir
         })
-      : rows
+      : list
+  const sorted = sortRows(rows)
   const shown = limit ? sorted.slice(0, limit) : sorted
 
   const renderRow = (row: T) => {
@@ -95,7 +96,7 @@ export function DataTable<T>(props: Props<T>) {
             <tr className="separator">
               <td colSpan={columns.length}>{tail.label}</td>
             </tr>
-            {tail.rows.map(renderRow)}
+            {sortRows(tail.rows).map(renderRow)}
           </>
         )}
       </tbody>

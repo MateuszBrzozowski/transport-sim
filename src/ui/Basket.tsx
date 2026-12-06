@@ -298,17 +298,33 @@ Uwaga: wg szacunku ${plural(lateCount, 'spóźni', 'spóźnią', 'spóźni')} si
 
 function Summary({ chain, now, start, vehicleName }: { chain: Chain; now: number; start: ReturnType<typeof queueEnd>; vehicleName: string }) {
   const t = chain.totals
-  const tile = (label: string, value: string, className = '') => (
-    <div>
+  const tile = (label: string, value: string, className = '', title?: string, sub?: string) => (
+    <div title={title}>
       <span>{label}</span>
       <strong className={className}>{value}</strong>
+      {sub && <small className="muted">{sub}</small>}
     </div>
   )
+  // Wyjazd: przy „tak, żeby zdążyć” pojazd najpierw stoi, więc liczy się wyjazd pierwszego wykonalnego kursu.
+  const first = chain.steps.find((s) => !s.problem)
+  const free = Math.max(start.at, now)
+  const depart = Math.max(first?.departAt ?? free, free)
+  const where = start.atBase ? 'z bazy' : `z: ${start.locName}`
+  const ok = chain.steps.filter((s) => !s.problem)
+  const wait = ok.reduce((sum, s) => sum + s.waitMs + (s === first ? 0 : s.holdMs), 0)
+  const rest = ok.reduce((sum, s) => sum + s.restMs, 0)
+  const total = chain.end.at - depart
   return (
     <div className="fin-summary">
-      {tile('Start', `${start.at <= now ? 'teraz' : fmtWhen(start.at, now)}, ${start.atBase ? 'baza' : start.locName}`)}
+      {tile('Wyjazd', `${depart <= now + 60_000 ? 'teraz' : fmtWhen(depart, now)}, ${where}`, '', depart > free ? `Wolny od ${free <= now ? 'teraz' : fmtWhen(free, now)}, do wyjazdu stoi (odpoczynek kierowcy)` : undefined)}
       {tile('Koniec ≈', `${fmtWhen(chain.end.at, now)}, ${chain.end.place}`)}
-      {tile('Czas', fmtDuration((chain.end.at - Math.max(start.at, now)) / 1000))}
+      {tile(
+        'Czas (wyjazd → koniec)',
+        fmtDuration(total / 1000),
+        '',
+        `Od wyjazdu do końca ostatniego rozładunku. W tym czekanie na okna i postoje między kursami ≈ ${fmtDuration(wait / 1000)}, przerwy i odpoczynki kierowcy ≈ ${fmtDuration(rest / 1000)}; reszta to jazda, załadunki i rozładunki.`,
+        `czekanie ${fmtDuration(wait / 1000)} · odpoczynki ${fmtDuration(rest / 1000)}`,
+      )}
       {tile('Km puste / z ładunkiem', `${Math.round(t.emptyKm)} / ${Math.round(t.loadedKm)}`)}
       {tile('Stawki', fmtMoney(t.price))}
       {tile('Paliwo', fmtMoney(-t.fuel), 'money-minus')}

@@ -216,42 +216,86 @@ export function VehicleDriver({ v, now }: { v: Vehicle; now: number }) {
   const canChange = v.atBase && v.jobs.length === 0
   const need = LICENSE_FOR[vehicleModel(v).cls]
   const others = drivers.filter((x) => x.id !== d?.id && canDrive(x.license, v) && !driverLocked(x, vehicles))
+  const change = canChange && others.length > 0 && (
+    <select className="driver-change" value="" onChange={(e) => e.target.value && assign(e.target.value, v.id)} title="Kierowcę zmienisz, gdy pojazd stoi w bazie bez zadań">
+      <option value="">{d ? 'Zmień kierowcę…' : 'Przypisz kierowcę…'}</option>
+      {others.map((x) => {
+        const cur = vehicles.find((y) => y.id === x.vehicleId)
+        return (
+          <option key={x.id} value={x.id}>
+            {x.name} (kat. {licenseText(x.license)}){cur ? `, teraz ${cur.name}` : ', bez pojazdu'}
+          </option>
+        )
+      })}
+    </select>
+  )
+  if (!d)
+    return (
+      <div className="driver-card missing">
+        <p className="error">Brak kierowcy: pojazd nie dostanie zleceń (potrzebna kat. {LICENSE_NAMES[need]}).</p>
+        {change}
+      </div>
+    )
   return (
-    <>
-      <h3>Kierowca</h3>
-      {d ? (
-        <p>
+    <div className="driver-card">
+      <div className="driver-head">
+        <span className="avatar">{initials(d.name)}</span>
+        <div className="driver-who">
           <button className="link" onClick={() => selectDriver(d.id)}>
             {d.name}
-          </button>{' '}
-          <span className="muted">kat. {licenseText(d.license)}</span>
-        </p>
-      ) : (
-        <p className="error">Brak kierowcy: pojazd nie dostanie zleceń (potrzebna kat. {LICENSE_NAMES[need]}).</p>
+          </button>
+          <span className="muted small">
+            kat. {licenseText(d.license)}
+            {d.hos.noTacho && ' · bus bez tachografu'}
+          </span>
+        </div>
+        {change}
+      </div>
+      <DriverGlance d={d} now={now} />
+      <details className="more">
+        <summary>Czas pracy: szczegóły i zasady</summary>
+        <HosInfo d={d} now={now} />
+        <HosOutlookInfo d={d} now={now} />
+      </details>
+      {!canChange && <p className="muted small">Kierowcę zmienisz, gdy pojazd stanie w bazie bez zadań.</p>}
+    </div>
+  )
+}
+
+const initials = (name: string) =>
+  name
+    .split(/\s+/)
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase()
+
+/** Kierowca w jednym zdaniu i pasek dnia pracy (karta kierowcy w panelu pojazdu). */
+function DriverGlance({ d, now }: { d: Driver; now: number }) {
+  const h = useHos(d, now)
+  const o = hosOutlook(h)
+  const s = hosSummary(h)
+  const restName = h.noTacho && o.next.kind === 'daily' ? 'sen' : REST_NAMES[o.next.kind].toLowerCase()
+  const text =
+    o.next.driveMs > 0
+      ? `Może jechać jeszcze ${hrs(o.next.driveMs)}, potem ${restName} ${hrs(o.next.restMs)}.`
+      : `Teraz musi zrobić: ${restName} ${hrs(o.next.restMs)}.`
+  return (
+    <div className="driver-glance">
+      <p>
+        {o.resting && <span className="muted">Odpoczywa od {hrs(o.resting.forMs)}. </span>}
+        {text}
+      </p>
+      {s.dayStart !== null && (
+        <div className="glance-bar" title={`Dzień pracy od ${fmtWhen(s.dayStart, now)}, odpoczynek najpóźniej od ${fmtWhen(s.dutyEndAt, now)}`}>
+          <span className="muted small">dzień pracy</span>
+          <div className="progress">
+            <div style={{ width: `${Math.min(100, ((now - s.dayStart) / (s.dutyEndAt - s.dayStart)) * 100)}%` }} />
+          </div>
+          <span className="muted small">do {fmtWhen(s.dutyEndAt, now)}</span>
+        </div>
       )}
-      {d && <HosInfo d={d} now={now} />}
-      {d && <HosOutlookInfo d={d} now={now} />}
-      {canChange ? (
-        others.length > 0 && (
-          <label className="field">
-            {d ? 'Zmień kierowcę: ' : 'Przypisz kierowcę: '}
-            <select value="" onChange={(e) => e.target.value && assign(e.target.value, v.id)}>
-              <option value="">wybierz…</option>
-              {others.map((x) => {
-                const cur = vehicles.find((y) => y.id === x.vehicleId)
-                return (
-                  <option key={x.id} value={x.id}>
-                    {x.name} (kat. {licenseText(x.license)}){cur ? `, teraz ${cur.name}` : ', bez pojazdu'}
-                  </option>
-                )
-              })}
-            </select>
-          </label>
-        )
-      ) : (
-        <p className="hint">Kierowcę zmienisz, gdy pojazd stanie w bazie bez zadań.</p>
-      )}
-    </>
+    </div>
   )
 }
 

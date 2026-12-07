@@ -282,7 +282,20 @@ export function ShopDetails({ unit, id }: { unit: ShopUnit; id: string }) {
 }
 
 /** Numer boczny, rejestracja, własność i sprzedaż: w szczegółach pojazdu albo naczepy. */
-export function Ownership({ u }: { u: Unit }) {
+/** Własność w jednej linii (tabliczka pojazdu): własny albo leasing z ratą i końcem. */
+export function OwnershipShort({ u }: { u: Unit }) {
+  const now = useGameNow(60_000)
+  const f = u.unit.finance
+  const value = saleTerms(f, now).value
+  return (
+    <>
+      {f.lease ? `leasing ${fmtMoney(f.lease.monthly)}/mies. do ${fmtDate(f.lease.endsAt)}` : 'własny'} · wartość ≈ {fmtMoney(value)}
+    </>
+  )
+}
+
+/** Numer, rejestracja, własność i sprzedaż. `compact`: bez nagłówka i modelu (w tabliczce pojazdu). */
+export function Ownership({ u, compact }: { u: Unit; compact?: boolean }) {
   const now = useGameNow(5000)
   const vehicles = useGame((s) => s.vehicles)
   const sell = useGame((s) => s.sell)
@@ -293,7 +306,7 @@ export function Ownership({ u }: { u: Unit }) {
 
   return (
     <>
-      <h3>Rejestracja i własność</h3>
+      {!compact && <h3>Rejestracja i własność</h3>}
       <dl>
         <dt>Numer boczny</dt>
         <dd>
@@ -303,8 +316,12 @@ export function Ownership({ u }: { u: Unit }) {
         <dd>
           <EditField u={u} field="plate" />
         </dd>
-        <dt>Model</dt>
-        <dd>{unitMakeModel(u)}</dd>
+        {!compact && (
+          <>
+            <dt>Model</dt>
+            <dd>{unitMakeModel(u)}</dd>
+          </>
+        )}
         <dt>Własność</dt>
         <dd>
           <FinanceText f={f} now={now} />

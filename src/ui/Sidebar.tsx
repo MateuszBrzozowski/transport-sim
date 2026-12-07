@@ -5,6 +5,7 @@ import { REACH_NAMES, isOnMarket, offerById } from '../sim/market'
 import { ARRIVE_EARLY_MS, firstMovable, orderPhases } from '../sim/queue'
 import type { Job, Offer, Order, Phase, Trailer, Vehicle } from '../sim/types'
 import {
+  BODY_NAMES,
   CLASS_NAMES,
   dispatchOptions,
   isIdleTractor,
@@ -15,13 +16,14 @@ import {
   estRoadM,
   swapOptions,
   trailerModel,
+  type VehicleClass,
   vehicleModel,
 } from '../sim/vehicles'
 import { unitMakeModel, useGame, useGameNow } from '../store/game'
 import { BasketToggle } from './Basket'
 import { DriverDetails, PhaseRests, VehicleDriver } from './Drivers'
-import { Ownership, PlatePrefixSetting, ShopDetails } from './Shop'
-import { LateBadges, StageBadge, bodiesText, capText, cargoText, trailerCapText, trailerStatus, unitText } from './common'
+import { Ownership, OwnershipShort, PlatePrefixSetting, ShopDetails } from './Shop'
+import { LateBadges, StageBadge, bodiesText, cargoText, trailerCapText, trailerStatus, unitText } from './common'
 import { fmtDateTime, fmtDuration, fmtKm, fmtMoney, fmtRate, fmtTons, fmtWhen, fmtWindow } from './format'
 import { cancelPenalty, fuelFor, fuelL100, isFlatPrice, jobFuel, jobLatePenalty } from '../sim/money'
 
@@ -466,6 +468,8 @@ function PhaseList({ phases, now, preview }: { phases: Phase[]; now: number; pre
   )
 }
 
+const NAMEPLATE_CLASS: Record<VehicleClass, string> = { van: 'bus', rigid: 'solówka', tractor: 'ciągnik' }
+
 function VehicleDetails({ id }: { id: string }) {
   const now = useGameNow()
   const v = useGame((s) => s.vehicles.find((x) => x.id === id))
@@ -476,44 +480,77 @@ function VehicleDetails({ id }: { id: string }) {
   const view = vehicleView(v, now)
   const model = vehicleModel(v)
   const trailer = trailers.find((t) => t.id === v.trailerId) ?? null
+  const cap = trailer ? trailerModel(trailer).capacity : model.capacity
 
   return (
-    <section className="card">
-      <h2>
-        {v.name} <span className="plate">{v.plate}</span>
-      </h2>
-      <p>
-        {unitMakeModel({ kind: 'vehicle', unit: v })}
-        <br />
-        {model.name}
-        {model.cls !== 'tractor' && ` (${CLASS_NAMES[model.cls]})`}
-        {trailer && (
+    <div className="vpanel">
+      {/* Tabliczka znamionowa: numer, rejestracja, marka, parametry, własność. */}
+      <section className="nameplate">
+        <div className="np-top">
+          <span className="np-no">{v.name}</span>
+          <span className="plate">{v.plate}</span>
+          <span className="np-class" title={CLASS_NAMES[model.cls]}>{NAMEPLATE_CLASS[model.cls]}</span>
+        </div>
+        <div className="np-model">{unitMakeModel({ kind: 'vehicle', unit: v })}</div>
+        <div className="muted small">
+          {model.name}
+          {trailer && (
+            <>
+              {' + '}
+              <button className="link" onClick={() => selectTrailer(trailer.id)}>
+                {trailer.name}
+              </button>{' '}
+              {trailerModel(trailer).name}
+            </>
+          )}
+        </div>
+        <div className="np-specs">
+          {cap ? (
+            <>
+              <span>{BODY_NAMES[cap.body]}</span>
+              <span>{fmtTons(cap.capacityKg)}</span>
+              {cap.pallets > 0 && <span>{cap.pallets} pal.</span>}
+            </>
+          ) : (
+            <span>bez naczepy</span>
+          )}
+          <span title={model.cls === 'tractor' ? (trailer ? 'z naczepą' : 'solo') : undefined}>{fuelL100(v, !!trailer)} l/100 km</span>
+        </div>
+        <details className="more np-own">
+          <summary>
+            <OwnershipShort u={{ kind: 'vehicle', unit: v }} />
+          </summary>
+          <Ownership u={{ kind: 'vehicle', unit: v }} compact />
+        </details>
+      </section>
+
+      <section className="vp-status">
+        <p className={`status status-${view.mode}`}>{view.label}</p>
+        <div className="actions">
+          <button onClick={() => searchForVehicle(v.id)} title="Giełda: oferty, które ten pojazd przewiezie, blisko miejsca, gdzie będzie wolny, z szacunkiem, czy zdąży">
+            Szukaj ładunku
+          </button>
+          <ReturnToBase v={v} now={now} />
+        </div>
+      </section>
+
+      <section>
+        <h3 className="vp-title">Kierowca</h3>
+        <VehicleDriver v={v} now={now} />
+      </section>
+
+      <section>
+        {v.jobs.length > 0 ? (
+          <JobQueue v={v} now={now} progress={view.jobProgress} />
+        ) : (
           <>
-            {' + '}
-            <button className="link" onClick={() => selectTrailer(trailer.id)}>
-              {trailer.name}
-            </button>{' '}
-            {trailerModel(trailer).name}
+            <h3 className="vp-title">Kolejka zadań</h3>
+            <p className="hint small">Pusta. Wybierz zlecenie w „Moje zlecenia” albo poszukaj ładunku.</p>
           </>
         )}
-        <br />
-        <span className="muted">
-          {capText(v, trailer)} · spalanie {fuelL100(v, !!trailer)} l/100 km{model.cls === 'tractor' && (trailer ? ' (z naczepą)' : ' (solo)')}
-        </span>
-      </p>
-      <p className={`status status-${view.mode}`}>{view.label}</p>
-      <p>
-        <button onClick={() => searchForVehicle(v.id)} title="Giełda: oferty, które ten pojazd przewiezie, blisko miejsca, gdzie będzie wolny, z szacunkiem, czy zdąży">
-          Szukaj ładunku dla {v.name}
-        </button>
-      </p>
-      {v.jobs.length > 0 && <JobQueue v={v} now={now} progress={view.jobProgress} />}
-      {v.jobs.length === 0 && <p className="hint">Wybierz zlecenie w „Moje zlecenia”, żeby przydzielić pojazd.</p>}
-      {vehicleModel(v).cls === 'tractor' && <TrailerPicker v={v} />}
-      <ReturnToBase v={v} now={now} />
-      <VehicleDriver v={v} now={now} />
-      <Ownership u={{ kind: 'vehicle', unit: v }} />
-    </section>
+      </section>
+      {model.cls === 'tractor' && <TrailerPicker v={v} />}
+    </div>
   )
 }
 
@@ -544,10 +581,10 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
 
   return (
     <>
-      <h3>
-        Kolejka zadań ({v.jobs.length}){busy && <span className="muted"> · przeliczam trasy dojazdów…</span>}
+      <h3 className="vp-title">
+        Kolejka zadań <span className="count">{v.jobs.length}</span>
+        {busy && <span className="muted small"> przeliczam dojazdy…</span>}
       </h3>
-      {v.jobs.length - keep > 1 && <p className="hint">Zadania, które się jeszcze nie zaczęły, możesz przestawiać strzałkami. Dojazdy przeliczą się od nowa.</p>}
       <ol className="queue">
         {v.jobs.map((j, i) => {
           const o = j.orderId ? (orders.find((x) => x.id === j.orderId) ?? null) : null
@@ -559,31 +596,31 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
           const key = j.orderId ?? `${j.kind}-${i}`
           const expanded = open.includes(key)
           const toggle = () => setOpen(expanded ? open.filter((k) => k !== key) : [...open, key])
+          const km = j.phases.reduce((sum, p) => sum + (p.kind === 'drive' ? p.route.distanceM : 0), 0)
+          const kind = o ? 'order' : j.kind === 'trailer' ? 'trailer' : 'base'
           return (
-            <li key={`${j.orderId ?? j.kind}-${j.phases[0].startAt}`} className={['job-card', running ? 'running' : '', o ? '' : 'aux', late?.load || late?.delivery ? 'late' : ''].join(' ')}>
+            <li
+              key={`${j.orderId ?? j.kind}-${j.phases[0].startAt}`}
+              className={['job-card', `job-${kind}`, running ? 'running' : '', late?.load || late?.delivery ? 'late' : ''].join(' ')}
+            >
               <div className="job-head">
-                <span className="job-no">{i + 1}</span>
+                <span className="job-no" title={running ? 'W trakcie' : `${i + 1}. w kolejce`}>
+                  {kind === 'base' ? '⌂' : kind === 'trailer' ? '⇄' : i + 1}
+                </span>
                 <button className="job-title" onClick={toggle} title={expanded ? 'Zwiń' : 'Pokaż szczegóły'} aria-expanded={expanded}>
                   <strong>{o ? `${o.from.name} → ${o.to.name}` : jobTitle(j, trailers)}</strong>
                   <span className="job-sub">
-                    {o ? (
-                      <>
-                        #{o.no} · {fmtMoney(o.price)} · {o.cargo}, {fmtTons(o.weightKg)}
-                      </>
-                    ) : j.kind === 'trailer' ? (
-                      'przepięcie naczepy'
-                    ) : (
-                      'pusty przejazd'
-                    )}
+                    {o ? `#${o.no} · ${o.cargo}, ${fmtTons(o.weightKg)}` : `${kind === 'base' ? 'pusty przejazd' : 'przepięcie naczepy'} · ${fmtKm(km)}`}
                   </span>
                 </button>
+                {o && <span className="job-price">{fmtMoney(o.price)}</span>}
                 <span className="job-actions">
                   {!started && (
                     <>
-                      <button className="mini" title="Wcześniej" disabled={busy || i - 1 < keep} onClick={() => moveJob(v.id, i, -1)}>
+                      <button className="mini" title="Wcześniej (dojazdy przeliczą się od nowa)" disabled={busy || i - 1 < keep} onClick={() => moveJob(v.id, i, -1)}>
                         ↑
                       </button>
-                      <button className="mini" title="Później" disabled={busy || i + 1 >= v.jobs.length} onClick={() => moveJob(v.id, i, 1)}>
+                      <button className="mini" title="Później (dojazdy przeliczą się od nowa)" disabled={busy || i + 1 >= v.jobs.length} onClick={() => moveJob(v.id, i, 1)}>
                         ↓
                       </button>
                     </>
@@ -596,14 +633,17 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
                 </span>
               </div>
               {running && (
-                <div className="progress">
-                  <div style={{ width: `${progress * 100}%` }} />
+                <div className="job-now">
+                  <span>{currentPhaseLabel(j, now)}</span>
+                  <div className="progress">
+                    <div style={{ width: `${progress * 100}%` }} />
+                  </div>
                 </div>
               )}
               <div className="job-times">
                 <span>
-                  <small>{running ? 'teraz' : 'wyjazd'}</small>
-                  {running ? currentPhaseLabel(j, now) : fmtWhen(jobDepartsAt(j), now)}
+                  <small>wyjazd</small>
+                  {fmtWhen(jobDepartsAt(j), now)}
                 </span>
                 {load && (
                   <span>
@@ -612,40 +652,51 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
                   </span>
                 )}
                 <span>
-                  <small>koniec</small>
+                  <small>{kind === 'base' ? 'w bazie' : 'koniec'}</small>
                   {fmtWhen(jobEndsAt(j), now)}
                 </span>
               </div>
               {late?.load && (
-                <p className="error">
-                  Nie zdąży na okno załadunku (do {fmtWhen(o!.loadTo, now)}).
+                <p className="job-warn">
+                  ⚠ Nie zdąży na załadunek (okno do {fmtWhen(o!.loadTo, now)}).
                   {restBeforeLoad(j, now) && <span className="muted"> Przed załadunkiem: {restBeforeLoad(j, now)}.</span>}
                 </p>
               )}
-              {!late?.load && late?.delivery && <p className="error">Rozładunek po terminie (do {fmtWhen(o!.deliverBy, now)}).</p>}
-              {!started && j.kind === 'order' && (
-                <div className="depart" title="Przy „tak, żeby zdążyć” pojazd stoi tam, gdzie skończył poprzednie zadanie (kierowca odpoczywa), i rusza tak, żeby być na załadunku przed oknem">
-                  <span className="muted">Wyjazd:</span>
-                  <label>
-                    <input type="radio" disabled={busy} checked={!j.departOnTime} onChange={() => void setJobDepart(v.id, i, false)} /> od razu
-                  </label>
-                  <label>
-                    <input type="radio" disabled={busy} checked={!!j.departOnTime} onChange={() => void setJobDepart(v.id, i, true)} /> tak, żeby zdążyć
-                  </label>
-                </div>
-              )}
-              {(running || expanded) && <PhaseList phases={j.phases} now={now} />}
-              {expanded && o && (
+              {!late?.load && late?.delivery && <p className="job-warn">⚠ Rozładunek po terminie (do {fmtWhen(o!.deliverBy, now)}).</p>}
+              <div className="job-foot">
+                {!started && j.kind === 'order' ? (
+                  <span
+                    className="seg"
+                    title="„Na czas”: pojazd stoi tam, gdzie skończył poprzednie zadanie (kierowca odpoczywa), i rusza tak, żeby być na załadunku przed oknem"
+                  >
+                    <span className="muted">wyjazd</span>
+                    <button className={!j.departOnTime ? 'active' : ''} disabled={busy} onClick={() => void setJobDepart(v.id, i, false)}>
+                      od razu
+                    </button>
+                    <button className={j.departOnTime ? 'active' : ''} disabled={busy} onClick={() => void setJobDepart(v.id, i, true)}>
+                      na czas
+                    </button>
+                  </span>
+                ) : (
+                  <span />
+                )}
+                <button className="job-more" onClick={toggle}>
+                  {expanded ? 'zwiń ▴' : o ? 'szczegóły ▾' : 'etapy ▾'}
+                </button>
+              </div>
+              {expanded && (
                 <div className="job-details">
-                  <OrderBody order={o} now={now} inQueue />
-                  <button className="link" onClick={() => revealOrder(o.id)}>
-                    Otwórz w „Moje zlecenia” →
-                  </button>
+                  <PhaseList phases={j.phases} now={now} />
+                  {o && (
+                    <>
+                      <OrderBody order={o} now={now} inQueue />
+                      <button className="link" onClick={() => revealOrder(o.id)}>
+                        Otwórz w „Moje zlecenia” →
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
-              <button className="job-more" onClick={toggle}>
-                {expanded ? '▴ zwiń' : o ? '▾ szczegóły zlecenia' : '▾ etapy'}
-              </button>
             </li>
           )
         })}
@@ -670,36 +721,24 @@ function restBeforeLoad(j: Job, now: number): string | null {
   return p?.kind === 'rest' ? `${p.label.toLowerCase()} (${fmtWhen(p.startAt, now)}–${fmtWhen(p.endAt, now)})` : null
 }
 
+/** Przycisk powrotu do bazy (w pasku akcji pojazdu); szacunek trasy i paliwa w podpowiedzi. */
 function ReturnToBase({ v, now }: { v: Vehicle; now: number }) {
   const returnToBase = useGame((s) => s.returnToBase)
   const base = useGame((s) => s.base)
-  const [state, setState] = useState<'idle' | 'loading' | string>('idle')
+  const { loading, error, run } = useAction()
   const end = queueEnd(v, now)
   if (end.atBase) return null
   const fuel = fuelFor(v, !!end.trailerId, estRoadM(end.pos, base.pos))
   return (
     <>
-      <div className="actions">
-        <button
-          disabled={state === 'loading'}
-          onClick={async () => {
-            setState('loading')
-            try {
-              await returnToBase(v.id)
-              setState('idle')
-            } catch (e) {
-              setState(e instanceof Error ? e.message : String(e))
-            }
-          }}
-        >
-          {state === 'loading' ? 'Wyznaczam trasę…' : v.jobs.length ? 'Po kolejce wróć do bazy' : 'Wróć do bazy'}
-        </button>
-      </div>
-      <p className="muted">
-        Powrót do bazy{v.jobs.length ? ` (po kolejce, z: ${end.locName})` : ''}: ≈ {Math.round(fuel.km)} km, paliwo ≈{' '}
-        {fmtMoney(fuel.cost)}. Naliczane po dojeździe.
-      </p>
-      {state !== 'idle' && state !== 'loading' && <p className="error">Nie udało się: {state}</p>}
+      <button
+        disabled={loading}
+        onClick={() => run(() => returnToBase(v.id))}
+        title={`Powrót do bazy${v.jobs.length ? ` po kolejce, z: ${end.locName}` : ''}: ≈ ${Math.round(fuel.km)} km, paliwo ≈ ${fmtMoney(fuel.cost)} (naliczane po dojeździe)`}
+      >
+        {loading ? 'Wyznaczam trasę…' : v.jobs.length ? '⌂ Po kolejce do bazy' : '⌂ Wróć do bazy'}
+      </button>
+      {error && <span className="error small">Nie udało się: {error}</span>}
     </>
   )
 }

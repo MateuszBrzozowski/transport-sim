@@ -9,7 +9,8 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "economy": "vitest run --config scripts/vitest.economy.config.ts"
   },
   "dependencies": {
     "maplibre-gl": "^6.21.0",

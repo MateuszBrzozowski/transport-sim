@@ -61,7 +61,7 @@ function ShopList({ onTiles }: { onTiles: () => void }) {
   const select = useGame((s) => s.selectShop)
   const selected = selection?.kind === 'shop' ? selection.id : null
   const rate = (price: number) => leaseTerms(price, DEFAULT_LEASE, 0).monthly
-  const level = useBankLevel()
+  const { level } = useBank()
   // Leasing tylko na to, na co bank pozwala na obecnym poziomie.
   const leaseCell = (cls: 'van' | 'rigid' | 'tractor', price: number) =>
     bankTier(level).classes.includes(cls) ? <LeaseRate monthly={rate(price)} /> : <span className="muted" title="Bank nie da jeszcze leasingu na ten pojazd">🔒 bank: poziom {levelFor(cls)}</span>
@@ -170,7 +170,7 @@ export function ShopDetails({ unit, id }: { unit: ShopUnit; id: string }) {
   const [pay, setPay] = useState<'cash' | 'lease'>('lease')
   const [choice, setChoice] = useState<LeaseChoice>(DEFAULT_LEASE)
   const [error, setError] = useState<string | null>(null)
-  const level = useBankLevel()
+  const { level, limit } = useBank()
   const owed = useGame((s) => leaseOwed(s, s.fixedPaidUntil))
   const c = unit === 'vehicle' ? CATALOG_VEHICLES.find((x) => x.id === id) : CATALOG_TRAILERS.find((x) => x.id === id)
   if (!c) return null
@@ -178,7 +178,7 @@ export function ShopDetails({ unit, id }: { unit: ShopUnit; id: string }) {
   const upfront = pay === 'cash' ? c.price : lease.down
   const cls = unit === 'vehicle' ? VEHICLE_MODELS[(c as CatalogVehicle).type].cls : null
   const insurance = insuranceDayFor(cls ?? 'trailer', c.price)
-  const refusal = pay === 'lease' ? leaseRefusal(level, leaseClass(unit, cls), owed, c.price - lease.down) : null
+  const refusal = pay === 'lease' ? leaseRefusal(level, limit, leaseClass(unit, cls), owed, c.price - lease.down) : null
 
   return (
     <section className="card">
@@ -251,7 +251,7 @@ export function ShopDetails({ unit, id }: { unit: ShopUnit; id: string }) {
               {fmtMoney(leaseTotal(lease))} <span className="muted">(oprocentowanie {pct(LEASE_RATE)} rocznie, szacunek)</span>
             </dd>
           </dl>
-          <LeaseLimit owed={owed} financed={c.price - lease.down} limit={bankTier(level).limit} price={c.price} down={choice.down} />
+          <LeaseLimit owed={owed} financed={c.price - lease.down} limit={limit} price={c.price} down={choice.down} />
         </>
       )}
       <div className="actions">
@@ -487,15 +487,16 @@ export function Deliveries() {
   )
 }
 
-/** Poziom banku firmy teraz (z historii firmy; odświeżany co kilka sekund). */
-export function useBankLevel() {
+/** Poziom banku i limit leasingu firmy teraz (z historii firmy; odświeżane co kilka sekund). */
+export function useBank() {
   const now = useGameNow(5000)
   const daily = useGame((s) => s.daily)
   const foundedAt = useGame((s) => s.foundedAt)
   const balance = useGame((s) => s.balance)
   const bankReached = useGame((s) => s.bankReached)
   const scenario = useGame((s) => s.scenario)
-  return companyOf({ daily, foundedAt, balance, bankReached, scenario }, now).level
+  const { level, limit } = companyOf({ daily, foundedAt, balance, bankReached, scenario }, now)
+  return { level, limit }
 }
 
 /**

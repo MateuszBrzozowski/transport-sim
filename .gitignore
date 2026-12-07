@@ -6,3 +6,4 @@ dist
 session-logs/
 CLAUDE.md
 *.stackdump
+scripts/economy.out.txt

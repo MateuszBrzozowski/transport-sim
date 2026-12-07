@@ -20,16 +20,48 @@ Scenariusze „Test: …” (pełna flota, bus) zostają do sprawdzania mechanik
 Kategorie w pakiecie: C+E to też C i B, C to też B (w praktyce C wymaga B, a C+E wymaga C).
 Kierowca ma jedną, najwyższą kategorię (`license`); UI pokazuje wszystkie („kat. B, C, C+E”).
 
+## Czas gry i krzywa postępu
+
+Ustalenia z 2026-12-07, po 14 dniach grania na dwóch busach (przyspieszenie 600x): wyniki realne
+(ok. 6,7 i 9,7 tys. zł na tydzień, ok. 30 tys. zł na miesiąc), ale **brak postępu nudzi**: dwa busy przez dwa tygodnie,
+limit banku nie pozwalał dokupić nic.
+
+- **Docelowo czas 1:1**, przyspieszanie tylko do testów. Przyspieszenie nie leczy nudy (brak nowych celów), tylko ją przyspiesza.
+- Skoro 1:1, cały postęp liczymy w **prawdziwych dniach**. Na początku szybko (prawie codziennie coś nowego), potem coraz wolniej.
+- Rozwój ma dawać też **narzędzia do skali** (stali klienci / kontrakty, później dyspozytor), bo przy kilkunastu pojazdach ręczne układanie kursów z ogłoszeń przestaje bawić.
+
+Krzywa docelowa (do strojenia):
+
+| Kiedy (prawdziwy czas) | Co gracz ma |
+|---|---|
+| Dzień 1 | 1–2 busy |
+| Dzień 2–4 | 3–5 busów (limit banku rośnie z obrotem) |
+| Tydzień 1 | Giełda, 5–8 busów |
+| Tydzień 2 | Pierwsza solówka |
+| Tydzień 3–5 | Kilka solówek albo duża flota busów, do wyboru |
+| Miesiąc 2 | Pierwszy ciągnik z naczepą |
+| Miesiąc 3+ | Ciągniki, druga baza (oddział), zagranica |
+
+Pomysły użytkownika, na później: miejsca na placu w bazie (bus 1, solówka 2, zestaw 4) jako koszt i utrzymanie,
+a nie blokada na start (blokadę daje już bank); druga baza w innym regionie; giełdy kolejnych krajów (abonament za kraj).
+
 ## Bank (leasing)
 
 Poziom liczony z historii firmy; bank nie odbiera przyznanego poziomu (`bankReached` w zapisie).
 Wymagania dla kolejnego poziomu widać w Sklepie (pasek „Bank”).
 
-| Poziom | Leasing na | Limit do spłaty naraz | Wymagania |
+**Limit rośnie z obrotem** (od 2026-12-07): 300 tys. zł na start (dwa busy) + **10 zł za każdą złotówkę przychodu ze zleceń
+od założenia firmy**, najwyżej do pułapu poziomu (`leaseLimit`). Panel banku pokazuje, ile przychodu brakuje do kolejnego
+busa / solówki / zestawu (`revenueToFit`), więc postęp widać codziennie. Scenariusze testowe mają od razu pułap.
+
+| Poziom | Leasing na | Pułap limitu | Wymagania |
 |---|---|---|---|
-| 1 „Nowa firma” | busy (kat. B) | 300 tys. zł | od startu |
-| 2 „Firma z historią” | + solówki (kat. C) | 1,2 mln zł | 14 dni firmy, 60 dostarczonych zleceń, 30 tys. zł przychodu z 30 dni, saldo ≥ 0 |
-| 3 „Stały klient banku” | + ciągniki i naczepy (C+E) | 4 mln zł | 45 dni, 250 zleceń, 120 tys. zł z 30 dni, saldo ≥ 0 |
+| 1 „Nowa firma” | busy (kat. B) | 750 tys. zł (ok. 7 busów) | od startu |
+| 2 „Firma z historią” | + solówki (kat. C) | 2,5 mln zł | 10 dni firmy, 80 dostarczonych zleceń, 40 tys. zł przychodu z 30 dni, saldo ≥ 0 |
+| 3 „Stały klient banku” | + ciągniki i naczepy (C+E) | 8 mln zł | 30 dni, 250 zleceń, 150 tys. zł z 30 dni, saldo ≥ 0 |
+
+Rachunek dla gracza jak użytkownik (ok. 1,1 tys. zł przychodu na bus dziennie): 3. bus po ok. 1,5 dnia, 4. po ok. 4,5 dnia,
+5. po ok. 7 dniach, 7. po ok. 11 dniach; pierwsza solówka (342 tys. zł do sfinansowania) ok. 16. dnia.
 
 - Zakup za gotówkę jest zawsze dozwolony (na ciężarówkę i tak na początku nie starczy).
 - Limit liczy wszystkie leasingi (z pojazdami w dostawie): ile zostało do spłaty + ile finansuje nowa umowa.
@@ -61,6 +93,27 @@ więc koszyk, tryb „Dla pojazdu”, przydział i kolejka działają tak samo. 
 - wiszą od 3 h do 3 dni, okna załadunku szerokie (4–10 h, najpóźniej do 20:00), częściej z wyprzedzeniem;
 - dłuższy załadunek przy przeprowadzkach (wnoszenie);
 - stawka 90% stawki giełdowej (szacunek, do strojenia).
+
+## Model ekonomii
+
+`npm run economy` (`scripts/economy.ts`, wynik w `scripts/economy.out.txt`): jeden pojazd przez 28 dni z bazy w Łodzi,
+„gracz” zachłanny (bierze kurs z największym zyskiem na godzinę, szacunek jak w koszyku, z czasem pracy kierowcy),
+średnia z 3 ziaren. Liczy przychód, paliwo, kierowcę, diety, leasing (10% wpłaty, 60 mies.), ubezpieczenie, abonament giełdy.
+Prawdziwy gracz osiąga ok. 60% wyniku modelu (śpi, nie reaguje od razu): model daje ok. 6,7–8,4 tys. zł zysku na bus tygodniowo,
+użytkownik miał ok. 4 tys.
+
+Wynik z 2026-12-07 (zysk na tydzień na pojazd, model):
+
+| Pojazd | Obecne zasady | Niedziela wolna | Niedziela wolna + solówka 300 + 4,5 zł/km, zestaw 450 + 6 zł/km |
+|---|---|---|---|
+| Bus blaszak, ogłoszenia + giełda | 8,4 tys. | 6,8 tys. | 6,8 tys. |
+| Solówka firanka, ogłoszenia + giełda | 1,7 tys. | 1,8 tys. | 3,9 tys. |
+| Zestaw firanka, giełda | 2,8 tys. | 2,5 tys. | 5,1 tys. |
+
+**Problem:** większy pojazd zarabia mniej niż bus, więc awans się nie opłaca. Bus bez tachografu jeździ 15 h dziennie, 7 dni
+w tygodniu, a krótkie kursy z ogłoszeń mają wysoką opłatę za kurs (200 zł). Solówka i zestaw mają limity jazdy (56 h w tygodniu),
+jadą wolniej, palą 2–3 razy więcej i mają 3–6 razy wyższą ratę. Nawet stawki z górnej granicy rynku dają solówce ok. 0,6 busa.
+Do decyzji: jak to wyrównać (patrz rozmowa z 2026-12-07).
 
 ## Na później (bez decyzji)
 

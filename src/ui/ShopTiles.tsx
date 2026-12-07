@@ -7,7 +7,7 @@ import { leaseOwed, useGame } from '../store/game'
 import { BankPanel } from './Company'
 import { Filters } from './common'
 import { fmtMoney } from './format'
-import { LeaseRate, PriceCell, fuelText, trailerCap, useBankLevel, vehicleCap } from './Shop'
+import { LeaseRate, PriceCell, fuelText, trailerCap, useBank, vehicleCap } from './Shop'
 
 /**
  * Sklep w kafelkach: kategoria (wg prawa jazdy) → marka → modele. Typ zabudowy (np. wywrotka, HDS)
@@ -43,13 +43,13 @@ export function ShopTiles({ onList }: { onList: () => void }) {
   const [cat, setCat] = useState<Category | null>(null)
   const [type, setType] = useState('')
   const [make, setMake] = useState<string | null>(null)
-  const level = useBankLevel()
+  const { level, limit } = useBank()
   const selection = useGame((s) => s.selection)
   const select = useGame((s) => s.selectShop)
   const selected = selection?.kind === 'shop' ? selection.id : null
   const owed = useGame((s) => leaseOwed(s, s.fixedPaidUntil))
   // Ile limitu leasingu zostanie po zakupie (przy domyślnej wpłacie), żeby od razu było widać, co się zmieści.
-  const limitAfter = (price: number) => bankTier(level).limit - owed - price * (1 - DEFAULT_LEASE.down)
+  const limitAfter = (price: number) => limit - owed - price * (1 - DEFAULT_LEASE.down)
   const leaseOk = (c: Category) => bankTier(level).classes.includes(leaseCls(c))
   const lockText = (c: Category) => `🔒 leasing od poziomu ${levelFor(leaseCls(c))} banku`
 

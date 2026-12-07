@@ -1,4 +1,7 @@
-import { BANK_TIERS, LEASE_CLASS_NAMES, MARKET_FEE_MONTH, type Requirement, bankRequirements, bankTier, marketRequirements, reqMet } from '../sim/company'
+import { BANK_TIERS, LEASE_CLASS_NAMES, LIMIT_PER_REVENUE, MARKET_FEE_MONTH, type Requirement, bankRequirements, bankTier, marketRequirements, reqMet, revenueToFit } from '../sim/company'
+import { DEFAULT_LEASE } from '../sim/ownership'
+import { VEHICLE_MODELS, type VehicleClass } from '../sim/vehicles'
+import { CATALOG_TRAILERS, CATALOG_VEHICLES } from '../data/catalog'
 import { companyOf, leaseOwed, useGame, useGameNow } from '../store/game'
 import { fmtMoney } from './format'
 import { LimitBar } from './Shop'
@@ -28,11 +31,30 @@ export function Requirements({ list }: { list: Requirement[] }) {
   )
 }
 
+/** Ile sfinansuje bank przy najtańszym pojeździe klasy (domyślna wpłata własna); ciągnik razem z najtańszą naczepą. */
+function cheapestFinanced(cls: VehicleClass): number {
+  const vehicle = Math.min(...CATALOG_VEHICLES.filter((v) => VEHICLE_MODELS[v.type].cls === cls).map((v) => v.price))
+  const trailer = cls === 'tractor' ? Math.min(...CATALOG_TRAILERS.map((t) => t.price)) : 0
+  return (vehicle + trailer) * (1 - DEFAULT_LEASE.down)
+}
+
+const NEXT_NAMES: Record<VehicleClass, string> = { van: 'Kolejny bus', rigid: 'Kolejna solówka', tractor: 'Kolejny zestaw (ciągnik + naczepa)' }
+
+/** Czy w limicie zmieści się kolejny pojazd klasy (najtańszy), a jeśli nie: ile jeszcze przychodu. */
+function NextVehicle({ cls, need }: { cls: VehicleClass; need: number | null }) {
+  return (
+    <li className={need === 0 ? 'met' : ''}>
+      <span>{need === 0 ? '✓' : '○'}</span> {NEXT_NAMES[cls]} w leasingu:{' '}
+      {need === 0 ? <strong>mieści się w limicie</strong> : need === null ? 'nie na tym poziomie banku' : <>jeszcze <strong>{fmtMoney(need)}</strong> przychodu</>}
+    </li>
+  )
+}
+
 /** Stan firmy w oczach banku: poziom, na co leasing, limit i co dalej. */
 export function BankPanel() {
   const now = useGameNow(5000)
   const state = useGame()
-  const { stats, level } = companyOf(state, now)
+  const { stats, level, limit } = companyOf(state, now)
   const tier = bankTier(level)
   const owed = leaseOwed(state, now)
   const next = BANK_TIERS.find((t) => t.level === level + 1)
@@ -45,15 +67,25 @@ export function BankPanel() {
         <div className="muted small">
           Leasing na: {tier.classes.map((c) => LEASE_CLASS_NAMES[c]).join(', ')}
         </div>
-        <LimitBar owed={owed} limit={tier.limit} />
+        <LimitBar owed={owed} limit={limit} />
         <div className="small">
-          Limit leasingu: w użyciu {fmtMoney(owed)} z {fmtMoney(tier.limit)}, <strong>wolne {fmtMoney(Math.max(0, tier.limit - owed))}</strong>
+          Limit leasingu: w użyciu {fmtMoney(owed)} z {fmtMoney(limit)}, <strong>wolne {fmtMoney(Math.max(0, limit - owed))}</strong>
         </div>
+        <div className="muted small">
+          {limit < tier.cap
+            ? `Limit rośnie z obrotem: ${LIMIT_PER_REVENUE} zł za każdą złotówkę przychodu ze zleceń, na tym poziomie do ${fmtMoney(tier.cap)}.`
+            : `Pułap poziomu ${level} osiągnięty (${fmtMoney(tier.cap)}).`}
+        </div>
+        <ul className="reqs">
+          {tier.classes.map((c) => (
+            <NextVehicle key={c} cls={c} need={revenueToFit(level, limit, owed, cheapestFinanced(c))} />
+          ))}
+        </ul>
       </div>
       {next && (
         <div>
           <span className="muted small">
-            Poziom {next.level} („{next.name}”): leasing także na {next.classes.filter((c) => !tier.classes.includes(c)).map((c) => LEASE_CLASS_NAMES[c]).join(', ')}, limit {fmtMoney(next.limit)}
+            Poziom {next.level} („{next.name}”): leasing także na {next.classes.filter((c) => !tier.classes.includes(c)).map((c) => LEASE_CLASS_NAMES[c]).join(', ')}, limit do {fmtMoney(next.cap)}
           </span>
           <Requirements list={bankRequirements(stats, next.level)} />
         </div>

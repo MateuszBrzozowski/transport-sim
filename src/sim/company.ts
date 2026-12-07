@@ -21,17 +21,23 @@ export interface CompanyStats {
   delivered: number
   /** Przychód ze zleceń z ostatnich 30 dni (zł). */
   revenue30: number
+  /** Przychód ze zleceń od założenia firmy (zł): z niego rośnie limit leasingu. */
+  revenueTotal: number
   balance: number
 }
 
 export function companyStats(daily: DailyTotals, foundedAt: number, now: number, balance: number): CompanyStats {
   let delivered = 0
-  for (const day of Object.values(daily)) delivered += day.orders ?? 0
+  let revenueTotal = 0
+  for (const day of Object.values(daily)) {
+    delivered += day.orders ?? 0
+    revenueTotal += day.income ?? 0
+  }
   const recent = new Set<string>()
   for (let i = 0; i < 30; i++) recent.add(dayKey(now - i * DAY))
   let revenue30 = 0
   for (const k of recent) revenue30 += daily[k]?.income ?? 0
-  return { ageDays: Math.max(0, (now - foundedAt) / DAY), delivered, revenue30, balance }
+  return { ageDays: Math.max(0, (now - foundedAt) / DAY), delivered, revenue30, revenueTotal, balance }
 }
 
 /** Wymaganie (do pokazania postępu): ile jest, ile trzeba. */
@@ -69,17 +75,43 @@ export interface BankTier {
   name: string
   /** Na jakie pojazdy bank da leasing (naczepy razem z ciągnikami). */
   classes: VehicleClass[]
-  /** Najwyżej tyle może być do spłaty we wszystkich leasingach naraz (zł). */
-  limit: number
+  /** Limit leasingu (do spłaty naraz) rośnie z przychodem, ale na tym poziomie najwyżej do tylu (zł). */
+  cap: number
   /** Ile trzeba mieć, żeby bank przyznał ten poziom (poziom 1 jest od startu). */
   needs: Needs
 }
 
 export const BANK_TIERS: BankTier[] = [
-  { level: 1, name: 'Nowa firma', classes: ['van'], limit: 300_000, needs: { days: 0, delivered: 0, revenue30: 0 } },
-  { level: 2, name: 'Firma z historią', classes: ['van', 'rigid'], limit: 1_200_000, needs: { days: 14, delivered: 60, revenue30: 30_000 } },
-  { level: 3, name: 'Stały klient banku', classes: ['van', 'rigid', 'tractor'], limit: 4_000_000, needs: { days: 45, delivered: 250, revenue30: 120_000 } },
+  { level: 1, name: 'Nowa firma', classes: ['van'], cap: 750_000, needs: { days: 0, delivered: 0, revenue30: 0 } },
+  { level: 2, name: 'Firma z historią', classes: ['van', 'rigid'], cap: 2_500_000, needs: { days: 10, delivered: 80, revenue30: 40_000 } },
+  { level: 3, name: 'Stały klient banku', classes: ['van', 'rigid', 'tractor'], cap: 8_000_000, needs: { days: 30, delivered: 250, revenue30: 150_000 } },
 ]
+
+/**
+ * Limit leasingu: na start tyle, ile na dwa busy, a potem rośnie z każdą złotówką przychodu
+ * (bank patrzy na obrót firmy), najwyżej do pułapu poziomu. Dzięki temu postęp widać codziennie,
+ * a nie tylko przy zmianie poziomu (docs/rozwoj.md, „Krzywa postępu”).
+ */
+export const LIMIT_BASE = 300_000
+/** Ile złotych limitu przybywa za 1 zł przychodu ze zleceń. */
+export const LIMIT_PER_REVENUE = 10
+
+/** Limit leasingu na poziomie `level` przy historii `s`; `full`: scenariusz testowy (od razu pułap). */
+export function leaseLimit(level: BankLevel, s: Pick<CompanyStats, 'revenueTotal'>, full = false): number {
+  const cap = bankTier(level).cap
+  return full ? cap : Math.min(cap, LIMIT_BASE + LIMIT_PER_REVENUE * s.revenueTotal)
+}
+
+/**
+ * Ile jeszcze przychodu, żeby zmieściła się umowa na `financed` zł przy `owed` w leasingach
+ * (0 = mieści się już teraz, null = nie zmieści się do pułapu poziomu).
+ */
+export function revenueToFit(level: BankLevel, limit: number, owed: number, financed: number): number | null {
+  const need = owed + financed
+  if (need <= limit) return 0
+  if (need > bankTier(level).cap) return null
+  return Math.ceil((need - limit) / LIMIT_PER_REVENUE)
+}
 
 export const bankTier = (level: BankLevel) => BANK_TIERS[level - 1]
 
@@ -106,13 +138,13 @@ export const leaseClass = (unit: 'vehicle' | 'trailer', cls: VehicleClass | null
 export const levelFor = (cls: VehicleClass): BankLevel => BANK_TIERS.find((t) => t.classes.includes(cls))!.level
 
 /**
- * Czemu bank nie da leasingu (null = da): klasa pojazdu ponad poziom albo przekroczony limit.
+ * Czemu bank nie da leasingu (null = da): klasa pojazdu ponad poziom albo przekroczony limit `limit`.
  * `owed`: ile już jest do spłaty w leasingach, `financed`: ile finansuje nowa umowa (cena − wpłata).
  */
-export function leaseRefusal(level: BankLevel, cls: VehicleClass, owed: number, financed: number): string | null {
+export function leaseRefusal(level: BankLevel, limit: number, cls: VehicleClass, owed: number, financed: number): string | null {
   const t = bankTier(level)
   if (!t.classes.includes(cls)) return `leasing na ten pojazd dopiero od poziomu ${levelFor(cls)} („${bankTier(levelFor(cls)).name}”)`
-  if (owed + financed > t.limit) return `przekroczony limit leasingu (${Math.round(t.limit / 1000)} tys. zł do spłaty naraz)`
+  if (owed + financed > limit) return `przekroczony limit leasingu (${Math.round(limit / 1000)} tys. zł do spłaty naraz)`
   return null
 }
 

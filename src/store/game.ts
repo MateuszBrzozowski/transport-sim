@@ -8,7 +8,7 @@ import { DEFAULT_BASE, baseIn, nearestTown, townById } from '../data/places'
 import { fetchRoute } from '../routing/osrm'
 import { type ClockState, gameTime, realtimeClock, withSpeed } from '../sim/clock'
 import { acceptOffer, cancelTerms, findJob, planLateness } from '../sim/contract'
-import { type BankLevel, bankLevel, bankTier, companyStats, leaseClass, leaseRefusal, marketFee, marketRequirements, reqMet } from '../sim/company'
+import { type BankLevel, bankLevel, bankTier, companyStats, leaseClass, LEASE_CLASS_NAMES, leaseLimit, leaseRefusal, marketFee, marketRequirements, reqMet } from '../sim/company'
 import { type CandidateMarket, activeCandidates, canDrive, hireCandidate, NIGHT_AWAY, startingDrivers } from '../sim/drivers'
 import { type Hos, withTacho } from '../sim/hos'
 import { atBaseAt, buildPhases, cutQueue, firstDrive, hosAt, isLoaded, jobDepartsAt, jobEndsAt, jobEndsAtBase, phaseEndPos, queueEnd } from '../sim/job'
@@ -210,10 +210,15 @@ const placeName = (pos: LngLat) => nearestTown(pos).name
 
 type CompanySource = Pick<GameState, 'daily' | 'foundedAt' | 'balance' | 'bankReached' | 'scenario'>
 
-/** Statystyki firmy i poziom banku w chwili `now` (z historii; poziom nie spada). */
+/**
+ * Statystyki firmy, poziom banku (z historii; nie spada) i limit leasingu w chwili `now`.
+ * Scenariusze testowe (poziom banku od startu wyższy niż 1) mają od razu pełny limit poziomu.
+ */
 export function companyOf(s: CompanySource, now: number) {
   const stats = companyStats(s.daily, s.foundedAt, now, s.balance)
-  return { stats, level: bankLevel(stats, s.bankReached, scenarioById(s.scenario).bankFloor) }
+  const floor = scenarioById(s.scenario).bankFloor
+  const level = bankLevel(stats, s.bankReached, floor)
+  return { stats, level, limit: leaseLimit(level, stats, floor > 1) }
 }
 
 /** Rynek kierowców firmy: poziom (jakich kandydatów najwięcej) i pula startowa scenariusza. */
@@ -911,7 +916,8 @@ export const useGame = create<GameState>()(
           if (upfront > balance) throw new Error(`Za mało środków: potrzeba ${upfront} zł`)
           if (finance.lease) {
             const leaseCls = leaseClass(unit, unit === 'vehicle' ? vehicleModel({ model: catalogVehicle(catalogId).type } as Vehicle).cls : null)
-            const why = leaseRefusal(companyOf(get(), now).level, leaseCls, leaseOwed(get(), now), c.price - finance.lease.down)
+            const { level, limit } = companyOf(get(), now)
+            const why = leaseRefusal(level, limit, leaseCls, leaseOwed(get(), now), c.price - finance.lease.down)
             if (why) throw new Error(`Bank odmówił leasingu: ${why}`)
           }
           const all = [...fleetUnits(vehicles, trailers), ...deliveries]
@@ -1182,7 +1188,7 @@ export const useGame = create<GameState>()(
           const bankReached = Math.max(level, get().bankReached) as BankLevel
           if (bankReached > get().bankReached) {
             const t = bankTier(bankReached)
-            const text = `Bank: poziom ${bankReached} („${t.name}”), leasing do ${Math.round(t.limit / 1000)} tys. zł`
+            const text = `Bank: poziom ${bankReached} („${t.name}”), leasing także na ${LEASE_CLASS_NAMES[t.classes[t.classes.length - 1]]}`
             added.push({ at: now, important: true, text })
             notices.push(notify(text, 'ok', null))
           }

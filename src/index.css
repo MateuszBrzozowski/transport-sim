@@ -106,7 +106,10 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
 .events { font-size: 12px; }
 .events time { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 4px; }
 
-.map-wrap { flex: 1; position: relative; display: flex; }
+/* Mapa zajmuje cały obszar pod dolnym panelem (panel na nią nachodzi): animacja panelu nie zmienia rozmiaru mapy,
+   więc mapa nie skacze. Widoczną część mapa dostaje jako `padding` po animacji (MapView). */
+.map-wrap { position: absolute; inset: 0; display: flex; }
+.map-wrap .maplibregl-ctrl-bottom-right, .map-wrap .maplibregl-ctrl-bottom-left { bottom: var(--drawer-h, 45px); }
 .notices {
   position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
   display: flex; flex-direction: column; gap: 6px; z-index: 5; max-width: 560px;
@@ -144,10 +147,11 @@ button:disabled { opacity: .5; cursor: default; }
 .events li.important { color: var(--ok-strong); font-weight: 600; }
 
 /* Układ: mapa + dolny panel po lewej, szczegóły po prawej */
-.workspace { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.workspace { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; position: relative; }
 /* Dolny panel: wysokość zawsze jawna (pasek, połowa, prawie cały ekran), żeby zmiana rozmiaru była płynna. */
 .drawer {
   display: flex; flex-direction: column; flex-shrink: 0; background: var(--surface); border-top: 1px solid var(--border); min-height: 0; overflow: hidden;
+  position: relative; z-index: 3;
   height: 45px; transition: height .32s cubic-bezier(.2, .8, .2, 1);
 }
 .drawer-mid { height: 45%; }
@@ -201,11 +205,33 @@ button.danger { border-color: var(--danger); color: var(--danger-text); }
 button.danger:hover { background: var(--danger-soft); }
 button.link { border: 0; background: none; padding: 0; color: var(--accent-text); font-weight: 600; text-align: left; }
 button.link:hover { text-decoration: underline; background: none; }
-.job { border-top: 1px solid var(--line); margin-top: 8px; }
-ol.queue { list-style: none; margin: 0; padding: 0; }
-.job-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; font-weight: 700; }
+/* Kolejka pojazdu: każde zadanie jako karta; trwające z akcentem, powroty i dojazdy po naczepę wyciszone. */
+ol.queue { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.job-card { border: 1px solid var(--border-soft); border-radius: 8px; background: var(--surface-2); padding: 8px 10px 4px; }
+.job-card.running { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+.job-card.aux { border-style: dashed; background: transparent; }
+.job-card.late { box-shadow: inset 3px 0 0 var(--b-red); }
+.job-card.running.late { box-shadow: inset 3px 0 0 var(--accent), inset 6px 0 0 var(--b-red); }
+.job-head { display: flex; align-items: flex-start; gap: 8px; }
+.job-no {
+  flex-shrink: 0; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; margin-top: 1px;
+  background: var(--chip); color: var(--chip-text); font-size: 12px; font-weight: 700;
+}
+.job-card.running .job-no { background: var(--accent); color: #fff; }
+button.job-title { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; border: 0; background: none; padding: 0; text-align: left; color: var(--text); }
+button.job-title:hover { background: none; }
+button.job-title:hover strong { color: var(--accent-text); }
+.job-sub { font-size: 12px; color: var(--muted); }
 .job-actions { display: flex; gap: 4px; flex-shrink: 0; }
-.job p { margin: 4px 0; }
+.job-times { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0 2px 30px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.job-times span { display: flex; flex-direction: column; }
+.job-times small { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+.job-card p, .job-card .depart, .job-card .timeline { margin-left: 30px; }
+.job-card p { margin-top: 4px; margin-bottom: 4px; }
+.job-details { margin: 6px 0 0 30px; padding-top: 6px; border-top: 1px solid var(--line); }
+.job-details p { margin-left: 0; }
+button.job-more { display: block; margin: 2px 0 0 30px; border: 0; background: none; padding: 2px 0; font-size: 12px; color: var(--muted); }
+button.job-more:hover { color: var(--accent-text); background: none; }
 .notice-warn { background: var(--danger-soft); border-color: var(--danger); }
 .notice-warn .notice-text { color: var(--danger-strong); }
 .events li.warn { color: var(--danger-text); }

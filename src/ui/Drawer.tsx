@@ -45,8 +45,8 @@ export function Drawer() {
     setDrawer(null, s)
   }
   const pick = (t: Tab) => {
-    // Sklep nie potrzebuje mapy: otwieramy go na pełny ekran (mapę dalej trochę widać).
-    if (t === 'shop') setDrawer(t, 'max')
+    // Sklep i Finanse nie potrzebują mapy: otwieramy je na pełny ekran (mapę dalej trochę widać).
+    if (t === 'shop' || t === 'finance') setDrawer(t, 'max')
     else setDrawer(t)
     if (t === 'market' || t === 'ads') setLastBoard(t)
   }
@@ -601,6 +601,7 @@ function OrdersTab({ now, onTown }: { now: number; onTown: (town: string) => voi
   const vehicles = useGame((s) => s.vehicles)
   const selection = useGame((s) => s.selection)
   const select = useGame((s) => s.selectOrder)
+  const selectVehicle = useGame((s) => s.selectVehicle)
   const vehicleName = (o: Order) => vehicles.find((v) => v.id === o.vehicleId)?.name ?? '–'
   const isOpen = (o: Order) => o.status === 'accepted' || o.status === 'assigned'
   /** Filtr pojazdu: '' = wszystkie, 'none' = bez pojazdu (przyjęte), inaczej id pojazdu. */
@@ -645,7 +646,26 @@ function OrdersTab({ now, onTown }: { now: number; onTown: (town: string) => voi
     },
     { key: 'cargo', label: 'Towar', render: (o) => `${o.cargo}, ${fmtTons(o.weightKg)}`, sort: (o) => o.cargo },
     { key: 'body', label: 'Zabudowa', render: bodiesText },
-    { key: 'vehicle', label: 'Pojazd', render: (o) => <span className="nowrap">{vehicleName(o)}</span>, sort: vehicleName },
+    {
+      key: 'vehicle',
+      label: 'Pojazd',
+      render: (o) =>
+        o.vehicleId && o.status === 'assigned' ? (
+          <button
+            className="link nowrap"
+            title="Pokaż pojazd i jego kolejkę"
+            onClick={(e) => {
+              e.stopPropagation()
+              selectVehicle(o.vehicleId!)
+            }}
+          >
+            {vehicleName(o)}
+          </button>
+        ) : (
+          <span className="nowrap">{vehicleName(o)}</span>
+        ),
+      sort: vehicleName,
+    },
     {
       key: 'price',
       label: 'Stawka',

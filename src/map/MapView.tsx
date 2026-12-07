@@ -37,6 +37,7 @@ export function MapView() {
       ],
     })
     map.addControl(new NavigationControl({ showCompass: false }), 'top-left')
+    const stopInset = followDrawer(map, containerRef.current!)
 
     let raf = 0
     let unsubscribe = () => {}
@@ -107,6 +108,7 @@ export function MapView() {
 
     return () => {
       cancelAnimationFrame(raf)
+      stopInset()
       unsubscribe()
       unsubscribeTheme()
       map.remove()
@@ -307,6 +309,39 @@ function syncTrucks(map: MlMap) {
   )
 }
 
+/** Po ilu ms bez zmiany wysokości panelu uznajemy, że animacja się skończyła. */
+const INSET_SETTLE_MS = 80
+
+/**
+ * Dolny panel nachodzi na mapę (mapa ma stały rozmiar, więc animacja panelu jej nie szarpie).
+ * Po animacji mapa dostaje widoczną część jako `padding`: przybliżenia i środkowanie celują w to, co widać,
+ * a obraz zostaje na miejscu (środek przestawiamy na punkt, który już jest na środku widocznej części).
+ */
+function followDrawer(map: MlMap, container: HTMLElement): () => void {
+  const workspace = container.closest('.workspace') as HTMLElement | null
+  const drawer = workspace?.querySelector('.drawer') as HTMLElement | null
+  if (!workspace || !drawer) return () => {}
+  let timer = 0
+  const apply = () => {
+    const bottom = Math.min(drawer.offsetHeight, container.clientHeight - 60)
+    if (map.getPadding().bottom === bottom) return
+    const center = map.unproject([container.clientWidth / 2, (container.clientHeight - bottom) / 2])
+    map.jumpTo({ center, padding: { top: 0, left: 0, right: 0, bottom } })
+  }
+  const obs = new ResizeObserver(() => {
+    // Kontrolki mapy (np. atrybucja) idą za panelem na bieżąco, sama mapa dopiero po animacji.
+    workspace.style.setProperty('--drawer-h', `${drawer.offsetHeight}px`)
+    clearTimeout(timer)
+    timer = window.setTimeout(apply, INSET_SETTLE_MS)
+  })
+  obs.observe(drawer)
+  obs.observe(container)
+  return () => {
+    clearTimeout(timer)
+    obs.disconnect()
+  }
+}
+
 function focusSelection(map: MlMap) {
   const { selection, vehicles, orders, base, seed } = useGame.getState()
   if (!selection) return
@@ -327,7 +362,10 @@ function focusSelection(map: MlMap) {
   const o = orders.find((x) => x.id === selection.id) ?? offerById(seed, selection.id)
   if (!o) return
   const bounds = new LngLatBounds(o.from.pos, o.from.pos).extend(o.to.pos)
-  map.fitBounds(bounds, { padding: 120, maxZoom: 11, duration: 700 })
+  // Odstęp od brzegów mniejszy, gdy panel zasłania prawie całą mapę (inaczej trasa się nie zmieści).
+  const visible = map.getContainer().clientHeight - (map.getPadding().bottom ?? 0)
+  const padding = Math.max(10, Math.min(120, (visible - 60) / 2))
+  map.fitBounds(bounds, { padding, maxZoom: 11, duration: 700 })
 }
 
 /** Ikony rysowane na canvasie. Strzałka jest skierowana na północ i obracana wg kierunku jazdy. */

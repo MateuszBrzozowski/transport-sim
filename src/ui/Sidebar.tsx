@@ -22,7 +22,7 @@ import { BasketToggle } from './Basket'
 import { DriverDetails, PhaseRests, VehicleDriver } from './Drivers'
 import { Ownership, PlatePrefixSetting, ShopDetails } from './Shop'
 import { LateBadges, StageBadge, bodiesText, capText, cargoText, trailerCapText, trailerStatus, unitText } from './common'
-import { fmtDateTime, fmtDuration, fmtKm, fmtMoney, fmtRate, fmtWhen, fmtWindow } from './format'
+import { fmtDateTime, fmtDuration, fmtKm, fmtMoney, fmtRate, fmtTons, fmtWhen, fmtWindow } from './format'
 import { cancelPenalty, fuelFor, fuelL100, isFlatPrice, jobFuel, jobLatePenalty } from '../sim/money'
 
 export function Sidebar() {
@@ -118,30 +118,44 @@ function OfferDetails({ id }: { id: string }) {
 function OrderDetails({ id }: { id: string }) {
   const now = useGameNow()
   const order = useGame((s) => s.orders.find((o) => o.id === id))
-  const vehicles = useGame((s) => s.vehicles)
   if (!order) return null
-  const stage = orderStage(order, vehicles, now)
-  const found = order.status === 'assigned' ? findJob(order, vehicles) : null
-
   return (
     <section className="card">
       <h2>
         Zlecenie #{order.no}: {order.from.name} → {order.to.name}
       </h2>
+      <OrderBody order={order} now={now} />
+    </section>
+  )
+}
+
+/**
+ * Zlecenie: status, warunki, pojazd z etapami, akcje. Ten sam widok w „Moje zlecenia” i po rozwinięciu karty
+ * w kolejce pojazdu (`inQueue`: etapy pokazuje już karta, a pojazd jest wybrany).
+ */
+function OrderBody({ order, now, inQueue }: { order: Order; now: number; inQueue?: boolean }) {
+  const vehicles = useGame((s) => s.vehicles)
+  const selectVehicle = useGame((s) => s.selectVehicle)
+  const stage = orderStage(order, vehicles, now)
+  const found = order.status === 'assigned' ? findJob(order, vehicles) : null
+
+  return (
+    <>
       <p>
         <StageBadge stage={stage} /> <LateBadges late={lateness(order, vehicles, now)} order={order} />
       </p>
       <OfferInfo o={order} now={now} />
       {order.status === 'accepted' && <Assign order={order} now={now} />}
-      {found && (
+      {found && !inQueue && (
         <>
           <h3>
-            {found.vehicle.name}
-            {now < jobDepartsAt(found.job) && (
-              <span className="muted">
-                {found.jobIndex > 0 && ' · w kolejce'} · wyjazd {fmtWhen(jobDepartsAt(found.job), now)}
-              </span>
-            )}
+            <button className="link" title="Pokaż pojazd i jego kolejkę" onClick={() => selectVehicle(found.vehicle.id)}>
+              Pojazd {found.vehicle.name}
+            </button>
+            <span className="muted">
+              {found.jobIndex > 0 && ` · ${found.jobIndex + 1}. w kolejce`}
+              {now < jobDepartsAt(found.job) && ` · wyjazd ${fmtWhen(jobDepartsAt(found.job), now)}`}
+            </span>
           </h3>
           <PhaseList phases={found.job.phases} now={now} />
         </>
@@ -154,7 +168,7 @@ function OrderDetails({ id }: { id: string }) {
       )}
       {order.status === 'cancelled' && order.penaltyZl && <p className="error">Kara za rezygnację: {fmtMoney(-order.penaltyZl)}.</p>}
       <OrderActions order={order} now={now} />
-    </section>
+    </>
   )
 }
 
@@ -515,12 +529,9 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
   const cancelJob = useGame((s) => s.cancelJob)
   const moveJob = useGame((s) => s.moveJob)
   const setJobDepart = useGame((s) => s.setJobDepart)
+  // Rozwinięte karty (po zleceniu albo rodzaju zadania): przetrwają przeliczenie kolejki.
+  const [open, setOpen] = useState<string[]>([])
   const keep = firstMovable(v, now)
-  const title = (j: Job, o: Order | null) => {
-    if (o) return `#${o.no}: ${o.from.name} → ${o.to.name}`
-    if (j.kind === 'trailer') return `Jazda po naczepę ${trailers.find((t) => t.id === j.trailerId)?.name ?? ''}`
-    return 'Powrót do bazy'
-  }
   const remove = (i: number, o: Order | null) => {
     const started = i < keep
     const msg = started
@@ -544,16 +555,28 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
           const load = j.phases.find((p) => p.kind === 'load')
           const loaded = j.kind === 'order' && !!load && now >= load.startAt
           const started = i < keep
+          const running = started && i === 0
+          const key = j.orderId ?? `${j.kind}-${i}`
+          const expanded = open.includes(key)
+          const toggle = () => setOpen(expanded ? open.filter((k) => k !== key) : [...open, key])
           return (
-            <li key={`${j.orderId ?? j.kind}-${j.phases[0].startAt}`} className="job">
+            <li key={`${j.orderId ?? j.kind}-${j.phases[0].startAt}`} className={['job-card', running ? 'running' : '', o ? '' : 'aux', late?.load || late?.delivery ? 'late' : ''].join(' ')}>
               <div className="job-head">
-                {o ? (
-                  <button className="link" title="Pokaż w „Moje zlecenia”" onClick={() => revealOrder(o.id)}>
-                    {title(j, o)}
-                  </button>
-                ) : (
-                  <span>{title(j, o)}</span>
-                )}
+                <span className="job-no">{i + 1}</span>
+                <button className="job-title" onClick={toggle} title={expanded ? 'Zwiń' : 'Pokaż szczegóły'} aria-expanded={expanded}>
+                  <strong>{o ? `${o.from.name} → ${o.to.name}` : jobTitle(j, trailers)}</strong>
+                  <span className="job-sub">
+                    {o ? (
+                      <>
+                        #{o.no} · {fmtMoney(o.price)} · {o.cargo}, {fmtTons(o.weightKg)}
+                      </>
+                    ) : j.kind === 'trailer' ? (
+                      'przepięcie naczepy'
+                    ) : (
+                      'pusty przejazd'
+                    )}
+                  </span>
+                </button>
                 <span className="job-actions">
                   {!started && (
                     <>
@@ -572,19 +595,34 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
                   )}
                 </span>
               </div>
-              {started && i === 0 ? (
-                <>
-                  <div className="progress">
-                    <div style={{ width: `${progress * 100}%` }} />
-                  </div>
-                  <PhaseList phases={j.phases} now={now} />
-                </>
-              ) : (
-                <p className="muted">
-                  wyjazd {fmtWhen(jobDepartsAt(j), now)}
-                  {load && ` · załadunek ${fmtWhen(load.startAt, now)}`} · koniec {fmtWhen(jobEndsAt(j), now)}
+              {running && (
+                <div className="progress">
+                  <div style={{ width: `${progress * 100}%` }} />
+                </div>
+              )}
+              <div className="job-times">
+                <span>
+                  <small>{running ? 'teraz' : 'wyjazd'}</small>
+                  {running ? currentPhaseLabel(j, now) : fmtWhen(jobDepartsAt(j), now)}
+                </span>
+                {load && (
+                  <span>
+                    <small>załadunek</small>
+                    {fmtWhen(load.startAt, now)}
+                  </span>
+                )}
+                <span>
+                  <small>koniec</small>
+                  {fmtWhen(jobEndsAt(j), now)}
+                </span>
+              </div>
+              {late?.load && (
+                <p className="error">
+                  Nie zdąży na okno załadunku (do {fmtWhen(o!.loadTo, now)}).
+                  {restBeforeLoad(j, now) && <span className="muted"> Przed załadunkiem: {restBeforeLoad(j, now)}.</span>}
                 </p>
               )}
+              {!late?.load && late?.delivery && <p className="error">Rozładunek po terminie (do {fmtWhen(o!.deliverBy, now)}).</p>}
               {!started && j.kind === 'order' && (
                 <div className="depart" title="Przy „tak, żeby zdążyć” pojazd stoi tam, gdzie skończył poprzednie zadanie (kierowca odpoczywa), i rusza tak, żeby być na załadunku przed oknem">
                   <span className="muted">Wyjazd:</span>
@@ -596,19 +634,33 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
                   </label>
                 </div>
               )}
-              {late?.load && (
-                <p className="error">
-                  Nie zdąży na okno załadunku (do {fmtWhen(o!.loadTo, now)}).
-                  {restBeforeLoad(j, now) && <span className="muted"> Przed załadunkiem: {restBeforeLoad(j, now)}.</span>}
-                </p>
+              {(running || expanded) && <PhaseList phases={j.phases} now={now} />}
+              {expanded && o && (
+                <div className="job-details">
+                  <OrderBody order={o} now={now} inQueue />
+                  <button className="link" onClick={() => revealOrder(o.id)}>
+                    Otwórz w „Moje zlecenia” →
+                  </button>
+                </div>
               )}
-              {!late?.load && late?.delivery && <p className="error">Rozładunek po terminie (do {fmtWhen(o!.deliverBy, now)}).</p>}
+              <button className="job-more" onClick={toggle}>
+                {expanded ? '▴ zwiń' : o ? '▾ szczegóły zlecenia' : '▾ etapy'}
+              </button>
             </li>
           )
         })}
       </ol>
     </>
   )
+}
+
+const jobTitle = (j: Job, trailers: Trailer[]) =>
+  j.kind === 'trailer' ? `Jazda po naczepę ${trailers.find((t) => t.id === j.trailerId)?.name ?? ''}` : 'Powrót do bazy'
+
+/** Co pojazd robi teraz w trwającym zadaniu (krótko, do karty). */
+function currentPhaseLabel(j: Job, now: number): string {
+  const p = j.phases.find((x) => now < x.endAt) ?? j.phases[j.phases.length - 1]
+  return p.label
 }
 
 /** Odpoczynek wstawiony tuż przed załadunkiem (powód spóźnienia), z godzinami. */

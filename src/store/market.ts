@@ -62,18 +62,21 @@ export const DEFAULT_FILTERS: MarketFilters = {
   hideLate: false,
 }
 
+/** Giełda albo ogłoszenia: każda zakładka ma własne filtry. */
+export type Board = 'market' | 'ads'
+
 interface MarketStore {
-  filters: MarketFilters
-  setFilters(patch: Partial<MarketFilters>): void
+  filters: Record<Board, MarketFilters>
+  setFilters(board: Board, patch: Partial<MarketFilters>): void
   /** Czyści filtry; ustawienia trybu „dla pojazdu” zostają. */
-  clearFilters(): void
+  clearFilters(board: Board): void
 }
 
 export const useMarketFilters = create<MarketStore>()((set, get) => ({
-  filters: DEFAULT_FILTERS,
-  setFilters: (patch) => set({ filters: { ...get().filters, ...patch } }),
-  clearFilters: () => {
-    const { vehicleKm, afterBasket, hideLate } = get().filters
-    set({ filters: { ...DEFAULT_FILTERS, vehicleKm, afterBasket, hideLate } })
+  filters: { market: DEFAULT_FILTERS, ads: DEFAULT_FILTERS },
+  setFilters: (board, patch) => set({ filters: { ...get().filters, [board]: { ...get().filters[board], ...patch } } }),
+  clearFilters: (board) => {
+    const { vehicleKm, afterBasket, hideLate } = get().filters[board]
+    set({ filters: { ...get().filters, [board]: { ...DEFAULT_FILTERS, vehicleKm, afterBasket, hideLate } } })
   },
 }))

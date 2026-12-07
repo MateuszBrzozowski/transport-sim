@@ -185,7 +185,7 @@ interface GameState {
   buyMarketAccess(): void
 }
 
-export type DrawerTab = 'market' | 'basket' | 'orders' | 'fleet' | 'shop' | 'finance'
+export type DrawerTab = 'market' | 'ads' | 'basket' | 'orders' | 'fleet' | 'shop' | 'finance'
 export type DrawerSize = 'min' | 'mid' | 'max'
 
 export interface GameSetup {
@@ -583,7 +583,7 @@ export const useGame = create<GameState>()(
         setBasketVehicle: (id) => set({ basketVehicleId: id }),
         searchForVehicle: (id) => {
           set({ basketVehicleId: id, selection: { kind: 'vehicle', id }, plan: null })
-          get().setDrawer('market')
+          get().setDrawer(get().marketSince === null || get().drawerTab === 'ads' ? 'ads' : 'market')
         },
 
         takeBasket: () => {
@@ -1206,7 +1206,9 @@ export const useGame = create<GameState>()(
 
         newGame: (setup) => {
           routeCache.clear()
-          set(initialState(Date.now(), setup))
+          const state = initialState(Date.now(), setup)
+          // Bez giełdy zaczynamy od ogłoszeń.
+          set({ ...state, drawerTab: state.marketSince === null ? 'ads' : 'market' })
         },
 
         setSetupOpen: (open) => set({ setupOpen: open }),

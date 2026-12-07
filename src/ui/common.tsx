@@ -1,5 +1,6 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef } from 'react'
 import { type Lateness, STAGE_NAMES, type Stage } from '../sim/contract'
+import { activeAds } from '../sim/ads'
 import { activeOffers } from '../sim/market'
 import type { Offer, Order, Trailer, Vehicle } from '../sim/types'
 import { BODY_NAMES, type Capacity, VEHICLE_MODELS, capacityOf, cannotCarry, reservedTrailers, trailerModel, vehicleModel } from '../sim/vehicles'
@@ -53,6 +54,15 @@ export function fleetCapacities(vehicles: Vehicle[], trailers: Trailer[]): Capac
 export const fitsFleet = (o: Offer, caps: Capacity[]) => caps.some((c) => cannotCarry(c, o) === null)
 
 /** Oferty na giełdzie teraz (bez wziętych przez gracza). Odświeżane co 2 s. */
+/** Ogłoszenia widoczne teraz (bez wziętych przez gracza). */
+export function useAds(): { offers: Offer[]; now: number } {
+  const now = useGameNow(2000)
+  const seed = useGame((s) => s.seed)
+  const orders = useGame((s) => s.orders)
+  const offers = useMemo(() => activeAds(seed, now, new Set(orders.map((o) => o.id))), [seed, now, orders])
+  return { offers, now }
+}
+
 export function useMarket(): { offers: Offer[]; now: number } {
   const now = useGameNow(2000)
   const seed = useGame((s) => s.seed)

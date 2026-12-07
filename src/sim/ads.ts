@@ -1,0 +1,191 @@
+import { TOWNS, type Town } from '../data/places'
+import { offerPrice } from './money'
+import { ROAD_FACTOR, ceilHour, intoWorkHours, pick, pickDestination, pointIn, stop } from './offerGen'
+import { hashSeed, mulberry32, poisson, weightedPick } from './rng'
+import type { Offer, Reach } from './types'
+import type { Body } from './vehicles'
+import { haversineM } from './geo'
+
+/**
+ * Ogłoszenia: „symulacja” lokalnych portali z ogłoszeniami transportowymi (docs/rozwoj.md).
+ * Druga giełda dla małych firm: głównie busy i solówki, przewaga kursów lokalnych i regionalnych,
+ * dają je osoby prywatne i małe firmy. Ogłoszenia wiszą dłużej niż oferty giełdy, mają szersze okna
+ * i często dłuższy załadunek (wnoszenie). Jak giełda: wynikają z ziarna i czasu, nie są zapisywane.
+ * Id ogłoszenia zaczyna się od „a” (`offerById` w `market.ts` rozpoznaje je po tym).
+ */
+
+export const ADS_SLOT_MS = 15 * 60_000
+const H = 3_600_000
+/** Najdłuższy czas wiszenia ogłoszenia; starszych odcinków nie trzeba liczyć. */
+export const ADS_MAX_LIFE_MS = 72 * H
+const MAX_PER_SLOT = 64
+
+/** Średnio tyle ogłoszeń na odcinek w szczycie: ok. 1 tys. na dobę w całym kraju. */
+const PEAK_PER_SLOT = 18
+/** Natężenie wg godziny: ogłoszenia pojawiają się też wieczorem (osoby prywatne po pracy). */
+const HOUR_FACTOR = [
+  0.05, 0.03, 0.03, 0.03, 0.05, 0.15, 0.4, 0.7, 0.9, 1, 1, 0.95, 0.9, 0.9, 0.85, 0.8, 0.8, 0.85, 0.9, 0.85, 0.7, 0.5,
+  0.3, 0.12,
+]
+/** Natężenie wg dnia tygodnia (0 = niedziela): w weekend mniej firm, ale więcej osób prywatnych. */
+const DAY_FACTOR = [0.6, 1, 1, 1, 1, 0.95, 0.75]
+
+export function adsRate(t: number): number {
+  const d = new Date(t)
+  return PEAK_PER_SLOT * HOUR_FACTOR[d.getHours()] * DAY_FACTOR[d.getDay()]
+}
+
+/** Rodzaj ogłoszenia: kto daje, co wieźć, czym, ile i ile trwa załadunek (minuty). */
+interface AdType {
+  name: string
+  poster: string
+  segment: 'van' | 'rigid'
+  bodies: Body[]
+  minKg: number
+  maxKg: number
+  kgPerPallet: number | null
+  handlingMin: number[]
+  w: number
+}
+
+const AD_TYPES: AdType[] = [
+  // Bus (kat. B): do 1 t, do 5 palet.
+  { name: 'Przeprowadzka (kawalerka)', poster: 'Osoba prywatna', segment: 'van', bodies: ['box', 'tarp'], minKg: 300, maxKg: 900, kgPerPallet: null, handlingMin: [45, 60, 90], w: 3 },
+  { name: 'Meble ze sklepu', poster: 'Osoba prywatna', segment: 'van', bodies: ['box', 'tarp'], minKg: 100, maxKg: 500, kgPerPallet: null, handlingMin: [20, 30, 45], w: 3 },
+  { name: 'Skuter / motocykl', poster: 'Osoba prywatna', segment: 'van', bodies: ['box'], minKg: 100, maxKg: 300, kgPerPallet: null, handlingMin: [15, 20, 30], w: 1 },
+  { name: 'Sprzęt AGD', poster: 'Serwis AGD', segment: 'van', bodies: ['box', 'tarp'], minKg: 100, maxKg: 600, kgPerPallet: 250, handlingMin: [15, 20, 30], w: 1.5 },
+  { name: 'Paczki zbiorcze', poster: 'Sklep internetowy', segment: 'van', bodies: ['box', 'tarp'], minKg: 100, maxKg: 900, kgPerPallet: null, handlingMin: [15, 20, 30], w: 2.5 },
+  { name: 'Palety z towarem', poster: 'Hurtownia', segment: 'van', bodies: ['tarp', 'box'], minKg: 200, maxKg: 1000, kgPerPallet: 300, handlingMin: [15, 20, 30], w: 2.5 },
+  { name: 'Materiały budowlane', poster: 'Skład budowlany', segment: 'van', bodies: ['tarp', 'box'], minKg: 300, maxKg: 1000, kgPerPallet: 500, handlingMin: [20, 30, 45], w: 2 },
+  { name: 'Sprzęt na imprezę', poster: 'Firma eventowa', segment: 'van', bodies: ['box', 'tarp'], minKg: 200, maxKg: 800, kgPerPallet: null, handlingMin: [30, 45, 60], w: 1 },
+  { name: 'Rośliny w donicach', poster: 'Szkółka roślin', segment: 'van', bodies: ['box'], minKg: 200, maxKg: 900, kgPerPallet: 200, handlingMin: [20, 30, 45], w: 1 },
+  { name: 'Części samochodowe', poster: 'Warsztat', segment: 'van', bodies: ['tarp', 'box'], minKg: 100, maxKg: 700, kgPerPallet: 300, handlingMin: [15, 20], w: 1.5 },
+
+  // Solówka (kat. C): 1–8 t (wywrotka do 18 t).
+  { name: 'Przeprowadzka (dom)', poster: 'Osoba prywatna', segment: 'rigid', bodies: ['box', 'tarp'], minKg: 1500, maxKg: 4000, kgPerPallet: null, handlingMin: [90, 120, 180], w: 2 },
+  { name: 'Materiały budowlane', poster: 'Skład budowlany', segment: 'rigid', bodies: ['tarp', 'hds'], minKg: 2000, maxKg: 8000, kgPerPallet: 800, handlingMin: [30, 45, 60], w: 2.5 },
+  { name: 'Kostka brukowa', poster: 'Skład budowlany', segment: 'rigid', bodies: ['hds'], minKg: 4000, maxKg: 8000, kgPerPallet: 1200, handlingMin: [30, 45], w: 1.5 },
+  { name: 'Płody rolne', poster: 'Gospodarstwo rolne', segment: 'rigid', bodies: ['tarp', 'tipper'], minKg: 3000, maxKg: 8000, kgPerPallet: null, handlingMin: [30, 45, 60], w: 1.5 },
+  { name: 'Ziemia / gruz', poster: 'Firma budowlana', segment: 'rigid', bodies: ['tipper'], minKg: 8000, maxKg: 18000, kgPerPallet: null, handlingMin: [20, 30], w: 1.5 },
+  { name: 'Towar paletowy', poster: 'Hurtownia', segment: 'rigid', bodies: ['tarp', 'box'], minKg: 1500, maxKg: 8000, kgPerPallet: 500, handlingMin: [30, 45], w: 2 },
+  { name: 'Żywność chłodzona', poster: 'Producent żywności', segment: 'rigid', bodies: ['reefer'], minKg: 1000, maxKg: 6000, kgPerPallet: 400, handlingMin: [30, 45], w: 1 },
+]
+
+/** Udział busów i solówek wśród ogłoszeń; zasięg wg segmentu (lokalny, regionalny, krajowy). */
+const SEGMENT_SHARE = { van: 0.65, rigid: 0.35 }
+const SEGMENT_REACH: Record<'van' | 'rigid', [number, number, number]> = { van: [0.55, 0.35, 0.1], rigid: [0.55, 0.35, 0.1] }
+/**
+ * Stawki z ogłoszeń: osoby prywatne i małe firmy płacą trochę mniej niż spedycje na giełdzie (szacunek, do strojenia).
+ */
+export const ADS_PRICE_FACTOR = 0.9
+
+/** Ogłoszenia są bardziej „równo” po kraju niż giełda: mniejsze miejscowości też dają ogłoszenia. */
+const adWeight = (t: Town) => t.pop ** 0.5
+
+export function makeAd(id: string, no: number, publishedAt: number, rand: () => number, towns: Town[] = TOWNS): Offer {
+  const segment = rand() < SEGMENT_SHARE.van ? 'van' : 'rigid'
+  const types = AD_TYPES.filter((t) => t.segment === segment)
+  const type = weightedPick(types, types.map((t) => t.w), rand)
+  let reach = weightedPick<Reach>(['local', 'regional', 'national'], SEGMENT_REACH[segment], rand)
+  const a = weightedPick(towns, towns.map(adWeight), rand)
+  let b = pickDestination(a, reach, towns, rand, adWeight)
+  if (!b) {
+    reach = 'national'
+    b = pickDestination(a, reach, towns, rand, adWeight) ?? a
+  }
+  const from = pointIn(a, rand)
+  let to = pointIn(b, rand)
+  for (let i = 0; i < 10 && a.id === b.id && haversineM(from, to) < 2000; i++) to = pointIn(b, rand)
+  const estKm = Math.max(2, Math.round((haversineM(from, to) / 1000) * ROAD_FACTOR))
+
+  const weightKg = Math.round((type.minKg + rand() * (type.maxKg - type.minKg)) / 50) * 50
+  const pallets = type.kgPerPallet ? Math.min(segment === 'van' ? 5 : 18, Math.ceil(weightKg / type.kgPerPallet)) : 0
+  const loadS = pick(type.handlingMin, rand) * 60
+  const unloadS = pick(type.handlingMin, rand) * 60
+
+  // Zwykle „jutro” albo „w ciągu kilku dni”, rzadziej na dziś; okna szerokie (pół dnia, cały dzień).
+  const r = rand()
+  const leadH = r < 0.2 ? 2 + rand() * 4 : r < 0.6 ? 8 + rand() * 24 : 32 + rand() * 48
+  const loadFrom = intoWorkHours(ceilHour(publishedAt + leadH * H), rand)
+  // Osoby prywatne i małe firmy ładują w dzień: okno kończy się najpóźniej o 20:00 (co najmniej 2 h).
+  const evening = new Date(loadFrom).setHours(20, 0, 0, 0)
+  const loadTo = Math.max(loadFrom + 2 * H, Math.min(loadFrom + pick([4, 6, 8, 10], rand) * H, evening))
+  const driveH = estKm / 55 + (loadS + unloadS) / 3600
+  const deliverBy = ceilHour(loadTo + (driveH + pick([2, 4, 8, 24], rand)) * H)
+
+  const noise = rand() * 2 - 1
+  const bodies = type.bodies
+  const price = Math.round((offerPrice({ weightKg, pallets, bodies, estKm }, noise) * ADS_PRICE_FACTOR) / 10) * 10
+
+  // Ogłoszenie wisi, aż ktoś je weźmie: od kilku godzin do 3 dni, najdłużej do pół godziny przed końcem okna.
+  const lastMoment = Math.min(publishedAt + ADS_MAX_LIFE_MS, loadTo - 30 * 60_000)
+  const lifeMs = 3 * H + rand() * (1 - noise * 0.3) * Math.max(0, lastMoment - publishedAt - 3 * H)
+  const expiresAt = Math.min(publishedAt + lifeMs, lastMoment)
+
+  return {
+    id,
+    no,
+    from: stop(a, from),
+    to: stop(b, to),
+    reach,
+    estKm,
+    cargo: type.name,
+    bodies,
+    weightKg,
+    pallets,
+    price,
+    loadS,
+    unloadS,
+    loadFrom,
+    loadTo,
+    deliverBy,
+    publishedAt,
+    expiresAt,
+    source: 'ads',
+    poster: type.poster,
+  }
+}
+
+/** Ogłoszenia z odcinka `slot` (czas od `slot * ADS_SLOT_MS`). */
+export function slotAds(seed: number, slot: number, towns: Town[] = TOWNS): Offer[] {
+  const rand = mulberry32(hashSeed(seed ^ 0xad5, slot))
+  const start = slot * ADS_SLOT_MS
+  const n = Math.min(MAX_PER_SLOT, poisson(adsRate(start), rand))
+  const ads: Offer[] = []
+  for (let i = 0; i < n; i++) {
+    const publishedAt = start + Math.floor(rand() * ADS_SLOT_MS)
+    // Numery ogłoszeń 100000+, żeby nie myliły się z numerami giełdy.
+    ads.push(makeAd(`a${slot}-${i}`, 100_000 + ((slot * MAX_PER_SLOT + i) % 100_000), publishedAt, rand, towns))
+  }
+  return ads
+}
+
+const cache = new Map<string, Offer[]>()
+function cachedSlot(seed: number, slot: number): Offer[] {
+  const key = `${seed}:${slot}`
+  let ads = cache.get(key)
+  if (!ads) {
+    ads = slotAds(seed, slot)
+    cache.set(key, ads)
+    if (cache.size > 800) cache.delete(cache.keys().next().value!)
+  }
+  return ads
+}
+
+/** Ogłoszenia widoczne w chwili `now`, bez tych, które gracz już wziął. */
+export function activeAds(seed: number, now: number, taken: ReadonlySet<string> = new Set()): Offer[] {
+  const first = Math.floor((now - ADS_MAX_LIFE_MS) / ADS_SLOT_MS)
+  const last = Math.floor(now / ADS_SLOT_MS)
+  const out: Offer[] = []
+  for (let s = first; s <= last; s++) {
+    for (const o of cachedSlot(seed, s)) if (o.publishedAt <= now && now < o.expiresAt && !taken.has(o.id)) out.push(o)
+  }
+  return out
+}
+
+/** Ogłoszenie o danym id („a{slot}-{i}”), także już zdjęte. */
+export function adById(seed: number, id: string): Offer | null {
+  const slot = Number(id.slice(1).split('-')[0])
+  if (!Number.isFinite(slot)) return null
+  return cachedSlot(seed, slot).find((o) => o.id === id) ?? null
+}

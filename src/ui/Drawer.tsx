@@ -10,9 +10,9 @@ import { isFlatPrice } from '../sim/money'
 import { BODY_NAMES, TRAILER_MODELS, VEHICLE_MODELS, cannotCarry, capacityOf, trailerModel, vehicleModel } from '../sim/vehicles'
 import type { LngLat, Offer, Order, Reach, Trailer, Vehicle } from '../sim/types'
 import { type DrawerSize, type DrawerTab, unitMakeModel, useGame, useGameNow } from '../store/game'
-import { useMarketFilters } from '../store/market'
+import { type Board, type MarketFilters, useMarketFilters } from '../store/market'
 import { DataTable, type Column } from './DataTable'
-import { Filters, LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, trailerCapText, trailerStatus, unitText, useMarket } from './common'
+import { Filters, LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, trailerCapText, trailerStatus, unitText, useAds, useMarket } from './common'
 import { BasketTab, BasketToggle, TownLink } from './Basket'
 import { MarketLocked } from './Company'
 import { DriversTab } from './Drivers'
@@ -31,22 +31,31 @@ export function Drawer() {
   const setTab = (t: Tab) => setDrawer(t, size)
   const setSize = (s: Size) => setDrawer(null, s)
   const { offers, now } = useMarket()
+  const ads = useAds()
   const orders = useGame((s) => s.orders)
   const open = orders.filter((o) => o.status === 'accepted' || o.status === 'assigned').length
   const basketCount = useGame((s) => s.basket.length)
   const marketOpen = useGame((s) => s.marketSince !== null)
 
-  const pick = (t: Tab) => setDrawer(t)
+  /** Ostatnio oglądana tablica ofert: tam szukamy załadunków z innych zakładek. */
+  const [lastBoard, setLastBoard] = useState<Board>(marketOpen ? 'market' : 'ads')
+  const pick = (t: Tab) => {
+    setDrawer(t)
+    if (t === 'market' || t === 'ads') setLastBoard(t)
+  }
   // Z innej zakładki: szukamy załadunków w tej miejscowości (pozostałe filtry zostają).
   const searchLoads = (town: string) => {
-    setTab('market')
-    useMarketFilters.getState().setFilters({ text: town, searchIn: 'a', otherText: '' })
+    setTab(lastBoard)
+    useMarketFilters.getState().setFilters(lastBoard, { text: town, searchIn: 'a', otherText: '' })
   }
 
   return (
     <section className={`drawer drawer-${size}`}>
       <div className="drawer-bar">
         <div className="tabs">
+          <button className={tab === 'ads' ? 'active' : ''} onClick={() => pick('ads')} title="Ogłoszenia z lokalnych portali: osoby prywatne i małe firmy, głównie busy i solówki">
+            Ogłoszenia <span className="count">{ads.offers.length}</span>
+          </button>
           <button className={tab === 'market' ? 'active' : ''} onClick={() => pick('market')}>
             Giełda <span className="count">{marketOpen ? offers.length : '🔒'}</span>
           </button>
@@ -76,7 +85,8 @@ export function Drawer() {
       </div>
       {size !== 'min' && (
         <div className="drawer-body">
-          {tab === 'market' && (marketOpen ? <MarketTab offers={offers} now={now} /> : <MarketLocked />)}
+          {tab === 'market' && (marketOpen ? <MarketTab key="market" offers={offers} now={now} board="market" /> : <MarketLocked />)}
+          {tab === 'ads' && <MarketTab key="ads" offers={ads.offers} now={now} board="ads" />}
           {tab === 'basket' && <BasketTab now={now} onTown={searchLoads} />}
           {tab === 'orders' && <OrdersTab now={now} onTown={searchLoads} />}
           {tab === 'fleet' && <FleetTab />}
@@ -109,15 +119,17 @@ const SIZE_PRESETS: SizePreset[] = [
 ]
 const presetText = (p: SizePreset) => `${p.label} (${BODY_NAMES[p.body]}, do ${fmtTons(p.maxKg)}${p.pallets ? `, ${p.pallets} pal.` : ''})`
 
-function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
+/** Giełda albo ogłoszenia (`board`): ta sama tabela, filtry i tryb „dla pojazdu”, osobne ustawienia filtrów. */
+function MarketTab({ offers, now, board }: { offers: Offer[]; now: number; board: Board }) {
   const base = useGame((s) => s.base)
   const vehicles = useGame((s) => s.vehicles)
   const trailers = useGame((s) => s.trailers)
   const selection = useGame((s) => s.selection)
   const select = useGame((s) => s.selectOffer)
-  const filters = useMarketFilters((s) => s.filters)
-  const setF = useMarketFilters((s) => s.setFilters)
-  const clearFilters = useMarketFilters((s) => s.clearFilters)
+  const filters = useMarketFilters((s) => s.filters[board])
+  const setFilters = useMarketFilters((s) => s.setFilters)
+  const setF = (patch: Partial<MarketFilters>) => setFilters(board, patch)
+  const clearFilters = () => useMarketFilters.getState().clearFilters(board)
   const { body, reach, maxKm, maxBKm, distFrom, text, searchIn, otherText, otherKm, minT, maxT, maxPal } = filters
   const { loadDay, loadFromH, loadToH, unloadDay, unloadFromH, unloadToH } = filters
   const { vehicleKm, afterBasket, hideLate } = filters
@@ -296,6 +308,7 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
     { key: 'km', label: 'km', render: (o) => `≈ ${o.estKm}`, sort: (o) => o.estKm, align: 'right', title: 'Szacunkowo, po drogach' },
     { key: 'reach', label: 'Zasięg', render: (o) => REACH_NAMES[o.reach], sort: (o) => ['local', 'regional', 'national'].indexOf(o.reach) },
     { key: 'cargo', label: 'Towar', render: (o) => o.cargo, sort: (o) => o.cargo },
+    ...(board === 'ads' ? [{ key: 'poster', label: 'Kto', render: (o: Offer) => <span className="sub">{o.poster}</span>, sort: (o: Offer) => o.poster ?? '' }] : []),
     { key: 'kg', label: 'Masa', render: (o) => fmtTons(o.weightKg), sort: (o) => o.weightKg, align: 'right' },
     { key: 'pal', label: 'Palety', render: (o) => o.pallets || '–', sort: (o) => o.pallets, align: 'right' },
     { key: 'body', label: 'Zabudowa', render: bodiesText, sort: bodiesText },

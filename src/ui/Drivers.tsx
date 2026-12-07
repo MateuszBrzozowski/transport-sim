@@ -244,20 +244,31 @@ export function DriverDetails({ id }: { id: string }) {
         <>
           {targets.length === 0 && <p className="hint">Brak pojazdów w bazie bez zadań, którymi może jechać.</p>}
           <ul className="list">
-            {targets.map((x) => {
-              const cur = drivers.find((y) => y.vehicleId === x.id)
-              const curLocked = cur && driverLocked(cur, vehicles)
-              return (
-                <li key={x.id}>
-                  <button className="row" disabled={!!curLocked} onClick={() => assign(d.id, x.id)}>
-                    <strong>
-                      {x.name} <small>{vehicleModel(x).name}</small>
-                    </strong>
-                    <span>{cur ? `teraz jeździ ${cur.name} (zostanie bez pojazdu)` : 'bez kierowcy'}</span>
-                  </button>
-                </li>
-              )
-            })}
+            {/* Najpierw pojazdy bez kierowcy (zielone), potem te, którymi ktoś już jeździ (żółte). */}
+            {[...targets]
+              .sort((x, y) => Number(drivers.some((z) => z.vehicleId === x.id)) - Number(drivers.some((z) => z.vehicleId === y.id)))
+              .map((x) => {
+                const cur = drivers.find((y) => y.vehicleId === x.id)
+                const curLocked = cur && driverLocked(cur, vehicles)
+                return (
+                  <li key={x.id}>
+                    <button className={cur ? 'row taken' : 'row free-now'} disabled={!!curLocked} onClick={() => assign(d.id, x.id)}>
+                      <strong>
+                        {x.name} <small>{vehicleModel(x).name}</small>
+                      </strong>
+                      {cur ? (
+                        <span>
+                          <span className="badge stage-accepted">jeździ nim {cur.name}</span> zostanie bez pojazdu
+                        </span>
+                      ) : (
+                        <span>
+                          <span className="badge fit-ok">bez kierowcy</span> wolny
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                )
+              })}
           </ul>
           <div className="actions">
             {v && <button onClick={() => assign(d.id, null)}>Zdejmij z pojazdu</button>}

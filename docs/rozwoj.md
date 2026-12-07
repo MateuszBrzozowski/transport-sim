@@ -60,8 +60,9 @@ busa / solówki / zestawu (`revenueToFit`), więc postęp widać codziennie. Sce
 | 2 „Firma z historią” | + solówki (kat. C) | 2,5 mln zł | 10 dni firmy, 80 dostarczonych zleceń, 40 tys. zł przychodu z 30 dni, saldo ≥ 0 |
 | 3 „Stały klient banku” | + ciągniki i naczepy (C+E) | 8 mln zł | 30 dni, 250 zleceń, 150 tys. zł z 30 dni, saldo ≥ 0 |
 
-Rachunek dla gracza jak użytkownik (ok. 1,1 tys. zł przychodu na bus dziennie): 3. bus po ok. 1,5 dnia, 4. po ok. 4,5 dnia,
-5. po ok. 7 dniach, 7. po ok. 11 dniach; pierwsza solówka (342 tys. zł do sfinansowania) ok. 16. dnia.
+Rachunek dla gracza jak użytkownik (ok. 60% modelu, po nowych stawkach ok. 0,85 tys. zł przychodu na bus dziennie):
+3. bus już 1. dnia, 4. ok. 5. dnia, 5. ok. 8. dnia, 7. ok. 13. dnia; poziom 2 ok. 12. dnia, pierwsza solówka
+(342 tys. zł do sfinansowania) ok. 18. dnia. Gdyby szło za wolno: podnieść `LIMIT_PER_REVENUE`.
 
 - Zakup za gotówkę jest zawsze dozwolony (na ciężarówkę i tak na początku nie starczy).
 - Limit liczy wszystkie leasingi (z pojazdami w dostawie): ile zostało do spłaty + ile finansuje nowa umowa.

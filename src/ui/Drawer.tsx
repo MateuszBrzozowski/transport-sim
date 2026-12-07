@@ -2,21 +2,22 @@ import { useState } from 'react'
 import { findTown, nameMatches, normalizeName } from '../data/places'
 import { cancelTerms, lateness, orderStage } from '../sim/contract'
 import { haversineM } from '../sim/geo'
-import { queueEnd, vehicleView } from '../sim/job'
-import { REACH_NAMES } from '../sim/market'
+import { type ChainStep, type NextStart, type StepFit, nextStart, stepFit, stepFrom } from '../sim/chain'
+import { hosAt, queueEnd, vehicleView } from '../sim/job'
+import { REACH_NAMES, isOnMarket, offerById } from '../sim/market'
 import type { Body, Capacity } from '../sim/vehicles'
 import { isFlatPrice } from '../sim/money'
-import { BODY_NAMES, TRAILER_MODELS, VEHICLE_MODELS, trailerModel, vehicleModel } from '../sim/vehicles'
+import { BODY_NAMES, TRAILER_MODELS, VEHICLE_MODELS, cannotCarry, capacityOf, trailerModel, vehicleModel } from '../sim/vehicles'
 import type { LngLat, Offer, Order, Reach, Trailer, Vehicle } from '../sim/types'
 import { type DrawerSize, type DrawerTab, unitMakeModel, useGame, useGameNow } from '../store/game'
 import { useMarketFilters } from '../store/market'
 import { DataTable, type Column } from './DataTable'
-import { Filters, LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, trailerCapText, trailerStatus, useMarket } from './common'
+import { Filters, LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, trailerCapText, trailerStatus, unitText, useMarket } from './common'
 import { BasketTab, BasketToggle, TownLink } from './Basket'
 import { DriversTab } from './Drivers'
 import { FinanceTab } from './Finance'
 import { Deliveries, ShopTab } from './Shop'
-import { fmtDuration, fmtMoney, fmtRate, fmtTons, fmtWhen, fmtWindow, timeRange } from './format'
+import { countOf, fmtDuration, fmtMoney, fmtRate, fmtTons, fmtWhen, fmtWindow, plural, timeRange } from './format'
 
 type Tab = DrawerTab
 type Size = DrawerSize
@@ -117,6 +118,19 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
   const clearFilters = useMarketFilters((s) => s.clearFilters)
   const { body, reach, maxKm, maxBKm, distFrom, text, searchIn, otherText, otherKm, minT, maxT, maxPal } = filters
   const { loadDay, loadFromH, loadToH, unloadDay, unloadFromH, unloadToH } = filters
+  const { vehicleKm, afterBasket, hideLate } = filters
+  const seed = useGame((s) => s.seed)
+  const orders = useGame((s) => s.orders)
+  const drivers = useGame((s) => s.drivers)
+  const basket = useGame((s) => s.basket)
+  const onTime = useGame((s) => s.departOnTime)
+  const vehicleId = useGame((s) => s.basketVehicleId)
+  const setVehicle = useGame((s) => s.setBasketVehicle)
+
+  // Tryb „dla pojazdu” (ten sam pojazd co w koszyku): start tam i wtedy, gdzie pojazd będzie wolny,
+  // po kolejce i (opcjonalnie) po kursach z koszyka. Każda oferta dostaje szacunek, czy zdąży.
+  const v = vehicles.find((x) => x.id === vehicleId) ?? null
+  const fit = v ? vehicleFit(v, now) : null
 
   const applyPreset = (i: number) => {
     const p = SIZE_PRESETS[i]
@@ -147,6 +161,7 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
   const caps: Capacity[] = fleetCapacities(vehicles, trailers)
   const filtered = offers.filter(
     (o) =>
+      (!fit || fit.fits(o)) &&
       (body === '' || (body === 'fleet' ? fitsFleet(o, caps) : o.bodies.includes(body))) &&
       (reach === '' || o.reach === reach) &&
       (maxKm === '' || distA(o) <= Number(maxKm)) &&
@@ -158,6 +173,43 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
       (!unloadRange || (o.deliverBy >= unloadRange[0] && o.deliverBy < unloadRange[1])) &&
       otherOk(o),
   )
+
+  function vehicleFit(v: Vehicle, now: number) {
+    const end = queueEnd(v, now)
+    const trailer = trailers.find((t) => t.id === end.trailerId) ?? null
+    const driver = drivers.find((d) => d.vehicleId === v.id)
+    const hos = driver ? hosAt(driver.hos, v.jobs, end.at) : null
+    // Z koszyka: oferty z giełdy i wzięte, jeszcze bez pojazdu (przydzielone są już w kolejce).
+    const before = afterBasket
+      ? basket.flatMap((id) => {
+          const order = orders.find((o) => o.id === id)
+          if (order) return order.status === 'accepted' ? [order] : []
+          const offer = offerById(seed, id)
+          return offer && isOnMarket(offer, now) ? [offer] : []
+        })
+      : []
+    const from: NextStart = nextStart(v, trailer, end, hos, before, onTime)
+    const cap = capacityOf(v, trailer)
+    const steps = new Map<string, ChainStep>()
+    const stepOf = (o: Offer) => {
+      let st = steps.get(o.id)
+      if (!st) steps.set(o.id, (st = stepFrom(v, trailer, from, o, onTime)))
+      return st
+    }
+    const inBasket = new Set(basket)
+    return {
+      from,
+      before: before.length,
+      cap,
+      trailer,
+      stepOf,
+      fitOf: (o: Offer): StepFit | 'basket' => (inBasket.has(o.id) ? 'basket' : stepFit(stepOf(o))),
+      fits: (o: Offer) =>
+        !cannotCarry(cap, o) &&
+        (vehicleKm === '' || km(from.start.pos, o.from.pos) <= Number(vehicleKm)) &&
+        (!hideLate || inBasket.has(o.id) || stepFit(stepOf(o)) !== 'late'),
+    }
+  }
 
   // Wyszukiwanie miasta: najpierw zlecenia z tym miastem, pod belką najbliższe okolice.
   const q = normalizeName(text)
@@ -196,6 +248,20 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
   const columns: Column<Offer>[] = [
     { key: 'basket', label: '', render: (o) => <BasketToggle id={o.id} /> },
     { key: 'no', label: 'Nr', render: (o) => `#${o.no}`, sort: (o) => o.no },
+    ...(v && fit
+      ? [
+          {
+            key: 'fit',
+            label: `Dla ${v.name}`,
+            render: (o: Offer) => <FitCell fit={fit.fitOf(o)} step={fit.stepOf(o)} now={now} />,
+            sort: (o: Offer) => {
+              const f = fit.fitOf(o)
+              return f === 'basket' ? -Infinity : FIT_ORDER[f] * 1e9 - fit.stepOf(o).profit
+            },
+            title: `Szacunek z linii prostej: kiedy ${v.name} będzie na załadunku, czy zdąży z rozładunkiem i ile zostanie po paliwie (z pustym dojazdem). Sortuje od najlepszych`,
+          },
+        ]
+      : []),
     {
       key: 'from',
       label: 'Załadunek',
@@ -278,6 +344,39 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
   return (
     <>
       <Filters>
+        <label title="Pokazuje oferty, które ten pojazd przewiezie, blisko miejsca, gdzie będzie wolny, z szacunkiem, czy zdąży. Ten sam pojazd co w koszyku">
+          Dla{' '}
+          <select value={vehicleId ?? ''} onChange={(e) => setVehicle(e.target.value || null)}>
+            <option value="">każdego pojazdu</option>
+            {vehicles.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}: {unitText(x, trailers)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {v && (
+          <>
+            <label title="Załadunek najwyżej tyle km (w linii prostej) od miejsca, gdzie pojazd będzie wolny">
+              A do{' '}
+              <select value={vehicleKm} onChange={(e) => setF({ vehicleKm: e.target.value })}>
+                {['50', '100', '150', '200', '300'].map((k) => (
+                  <option key={k} value={k}>
+                    {k} km
+                  </option>
+                ))}
+                <option value="">bez limitu</option>
+              </select>{' '}
+              od pojazdu
+            </label>
+            <label title="Liczy start pojazdu po kursach odłożonych w koszyku (w ich kolejności)">
+              <input type="checkbox" checked={afterBasket} onChange={(e) => setF({ afterBasket: e.target.checked })} /> po koszyku
+            </label>
+            <label title="Domyślnie oferty, z którymi pojazd się nie wyrobi, są tylko wyszarzone">
+              <input type="checkbox" checked={hideLate} onChange={(e) => setF({ hideLate: e.target.checked })} /> ukryj spóźnione
+            </label>
+          </>
+        )}
         <div className="search-group" title="Gdzie szukać wpisanej miejscowości">
           <input type="search" placeholder="Miejscowość…" value={text} onChange={(e) => setF({ text: e.target.value })} />
           {(
@@ -387,13 +486,16 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
           {rows.length} z {offers.length}
         </span>
       </Filters>
+      {v && fit && <VehicleStart v={v} fit={fit} now={now} />}
       <DataTable
+        key={fit ? 'vehicle' : 'all'}
         rows={rows}
         columns={columns}
         rowKey={(o) => o.id}
         selectedKey={selection?.kind === 'offer' ? selection.id : null}
         onRowClick={(o) => select(o.id)}
-        initialSort={{ key: 'from', dir: 1 }}
+        rowClass={fit ? (o) => (fit.fitOf(o) === 'late' ? 'closed' : '') : undefined}
+        initialSort={fit ? { key: 'fit', dir: 1 } : { key: 'from', dir: 1 }}
         empty={q ? `Brak ofert z miejscowością „${text.trim()}”.` : 'Brak ofert spełniających filtry.'}
         limit={MAX_ROWS}
         tail={
@@ -408,6 +510,61 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
         }
       />
     </>
+  )
+}
+
+/** Postój przed kursem od tej długości pokazujemy w komórce „Dla pojazdu”. */
+const IDLE_NOTE_MS = 2 * 3_600_000
+const FIT_ORDER: Record<StepFit, number> = { ok: 0, tight: 1, late: 2, cannot: 3 }
+const FIT_BADGE: Record<StepFit | 'basket', [string, string]> = {
+  ok: ['fit-ok', 'zdąży'],
+  tight: ['fit-tight', 'na styk'],
+  late: ['warn', 'nie zdąży'],
+  cannot: ['warn', 'nie przewiezie'],
+  basket: ['', 'w koszyku'],
+}
+
+/** Komórka „Dla pojazdu”: ocena, przyjazd na załadunek, pusty dojazd i wynik po paliwie. */
+function FitCell({ fit, step, now }: { fit: StepFit | 'basket'; step: ChainStep; now: number }) {
+  const [cls, label] = FIT_BADGE[fit]
+  if (fit === 'basket') return <span className="badge">{label}</span>
+  const why = step.lateLoad ? 'po oknie załadunku' : step.lateDelivery ? `po terminie, kara ${fmtMoney(step.penalty)}` : null
+  return (
+    <span className="nowrap">
+      <span className={`badge ${cls}`}>{label}</span>
+      {fit !== 'cannot' && (
+        <strong className={step.profit < 0 ? 'money-minus' : 'money-plus'}>{fmtMoney(step.profit)}</strong>
+      )}
+      {fit !== 'cannot' && (
+        <div className="sub">
+          na A ≈ {fmtWhen(step.loadStart, now)} · pusto {Math.round(step.emptyM / 1000)} km
+        </div>
+      )}
+      {fit !== 'cannot' && step.holdMs + step.waitMs >= IDLE_NOTE_MS && (
+        <div className="sub" title="Ile pojazd stoi bez pracy przed tym kursem (postój przed wyjazdem i czekanie na okno załadunku)">
+          stoi {fmtDuration((step.holdMs + step.waitMs) / 1000)}
+        </div>
+      )}
+      {why && <div className="sub">{why}</div>}
+    </span>
+  )
+}
+
+/** Pasek nad tabelą: skąd i od kiedy liczymy kursy pojazdu. */
+function VehicleStart({ v, fit, now }: { v: Vehicle; fit: { from: NextStart; before: number; trailer: Trailer | null; cap: Capacity | null }; now: number }) {
+  const { start, after } = fit.from
+  const free = start.at <= now + 60_000 ? 'teraz' : fmtWhen(start.at, now)
+  const where = start.atBase ? 'w bazie' : start.locName
+  return (
+    <p className="hint pad">
+      <strong>{v.name}</strong>: {vehicleModel(v).name}
+      {fit.trailer && ` + ${fit.trailer.name} (${trailerModel(fit.trailer).name})`} · wolny {free}, {where}
+      {after > 0 && ` (po ${countOf(after, 'kursie', 'kursach', 'kursach')} z koszyka)`}
+      {fit.before > after &&
+        ` · ${countOf(fit.before - after, 'kurs', 'kursy', 'kursów')} z koszyka nie ${plural(fit.before - after, 'pasuje', 'pasują', 'pasuje')} do pojazdu`}
+      {fit.cap ? '' : ' · bez naczepy: najpierw podepnij naczepę'}
+      {' · '}szacunek z linii prostej
+    </p>
   )
 }
 
@@ -565,6 +722,7 @@ function VehiclesTable() {
   const select = useGame((s) => s.selectVehicle)
   const selectTrailer = useGame((s) => s.selectTrailer)
   const drivers = useGame((s) => s.drivers)
+  const searchForVehicle = useGame((s) => s.searchForVehicle)
   const trailerOf = (v: Vehicle) => trailers.find((t) => t.id === v.trailerId) ?? null
 
   const columns: Column<Vehicle>[] = [
@@ -635,6 +793,22 @@ function VehiclesTable() {
         return v.jobs.length === 0 ? 'teraz' : `od ${fmtWhen(end.at, now)}, ${end.atBase ? 'w bazie' : `okolice: ${end.locName}`}`
       },
       sort: (v) => queueEnd(v, now).at,
+    },
+    {
+      key: 'search',
+      label: '',
+      render: (v) => (
+        <button
+          className="mini"
+          title={`Szukaj na giełdzie ładunku dla ${v.name}: blisko miejsca, gdzie będzie wolny, z szacunkiem, czy zdąży`}
+          onClick={(e) => {
+            e.stopPropagation()
+            searchForVehicle(v.id)
+          }}
+        >
+          Szukaj ładunku
+        </button>
+      ),
     },
   ]
   return (

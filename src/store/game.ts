@@ -126,6 +126,8 @@ interface GameState {
   sortBasket(): void
   clearBasket(): void
   setBasketVehicle(id: string | null): void
+  /** Giełda w trybie „dla pojazdu” (ten sam pojazd co w koszyku). */
+  searchForVehicle(id: string): void
   /** Bierze wszystkie oferty z koszyka, które są jeszcze na giełdzie; wzięte znikają z koszyka. */
   takeBasket(): number
   /**
@@ -505,6 +507,10 @@ export const useGame = create<GameState>()(
         clearBasket: () => set({ basket: [] }),
 
         setBasketVehicle: (id) => set({ basketVehicleId: id }),
+        searchForVehicle: (id) => {
+          set({ basketVehicleId: id })
+          get().setDrawer('market')
+        },
 
         takeBasket: () => {
           const taken = get().basket.filter((id) => take(id))

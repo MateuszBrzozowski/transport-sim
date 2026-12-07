@@ -457,6 +457,7 @@ function VehicleDetails({ id }: { id: string }) {
   const v = useGame((s) => s.vehicles.find((x) => x.id === id))
   const trailers = useGame((s) => s.trailers)
   const selectTrailer = useGame((s) => s.selectTrailer)
+  const searchForVehicle = useGame((s) => s.searchForVehicle)
   if (!v) return null
   const view = vehicleView(v, now)
   const model = vehicleModel(v)
@@ -487,6 +488,11 @@ function VehicleDetails({ id }: { id: string }) {
         </span>
       </p>
       <p className={`status status-${view.mode}`}>{view.label}</p>
+      <p>
+        <button onClick={() => searchForVehicle(v.id)} title="Giełda: oferty, które ten pojazd przewiezie, blisko miejsca, gdzie będzie wolny, z szacunkiem, czy zdąży">
+          Szukaj ładunku dla {v.name}
+        </button>
+      </p>
       {v.jobs.length > 0 && <JobQueue v={v} now={now} progress={view.jobProgress} />}
       {v.jobs.length === 0 && <p className="hint">Wybierz zlecenie w „Moje zlecenia”, żeby przydzielić pojazd.</p>}
       {vehicleModel(v).cls === 'tractor' && <TrailerPicker v={v} />}

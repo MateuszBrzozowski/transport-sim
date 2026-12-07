@@ -79,6 +79,7 @@ W kodzie: `src/sim/money.ts`. Kwoty orientacyjne, do przeliczenia później.
 - **Kierowcy:** pensje o północy i diety za noce poza bazą (`docs/kierowcy.md`).
 - Myto (e-TOLL) na razie pominięte.
 - **Interfejs:** saldo w górnym pasku; stawka i zł/km na giełdzie; przy przydziale szacowany wynik kursu (stawka − paliwo), w planie dokładny; zakładka **Finanse** (podsumowanie dnia, lista operacji).
+- **Powrót w stronę bazy** (07.12): na giełdzie są kolumna „B od bazy” (rozładunek od bazy w linii prostej, z sortowaniem) i filtr „B do … km od bazy”. W koszyku kafelek „Koniec” pokazuje, ile od bazy kończy się plan.
 - **Analityka w Finansach** (07.12): górny wiersz to saldo i koszty stałe na dobę. Pod nim przełącznik okresów: dni (14), tygodnie (12) albo miesiące (12).
   - Kafelki pokazują okres w toku i zmianę w %. Przy tygodniach i miesiącach porównanie jest z tyloma samymi pierwszymi dniami poprzedniego okresu, przy dniach z wczorajszym dniem. Kafelki to: przychody, koszty, wynik, dostarczone, spóźnione, średnio za zlecenie, zł/km kursu.
   - Trzy wykresy: przychody i koszty, wynik (ujemny na czerwono) oraz dostarczone zlecenia. Najechanie na okres pokazuje wszystkie wartości.

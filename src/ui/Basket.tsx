@@ -1,4 +1,5 @@
 import { type Chain, type ChainStep, planChain } from '../sim/chain'
+import { haversineM } from '../sim/geo'
 import { hosAt, queueEnd } from '../sim/job'
 import { isOnMarket, offerById } from '../sim/market'
 import type { Offer } from '../sim/types'
@@ -311,6 +312,7 @@ Uwaga: wg szacunku ${plural(lateCount, 'spóźni', 'spóźnią', 'spóźni')} si
 }
 
 function Summary({ chain, now, start, vehicleName }: { chain: Chain; now: number; start: ReturnType<typeof queueEnd>; vehicleName: string }) {
+  const base = useGame((s) => s.base)
   const t = chain.totals
   const tile = (label: string, value: string, className = '', title?: string, sub?: string) => (
     <div title={title}>
@@ -331,7 +333,7 @@ function Summary({ chain, now, start, vehicleName }: { chain: Chain; now: number
   return (
     <div className="fin-summary">
       {tile('Wyjazd', `${depart <= now + 60_000 ? 'teraz' : fmtWhen(depart, now)}, ${where}`, '', depart > free ? `Wolny od ${free <= now ? 'teraz' : fmtWhen(free, now)}, do wyjazdu stoi (odpoczynek kierowcy)` : undefined)}
-      {tile('Koniec ≈', `${fmtWhen(chain.end.at, now)}, ${chain.end.place}`)}
+      {tile('Koniec ≈', `${fmtWhen(chain.end.at, now)}, ${chain.end.place}`, '', 'Gdzie i kiedy pojazd skończy ostatni kurs', `do bazy ≈ ${Math.round(haversineM(chain.end.pos, base.pos) / 1000)} km`)}
       {tile(
         'Czas (wyjazd → koniec)',
         fmtDuration(total / 1000),

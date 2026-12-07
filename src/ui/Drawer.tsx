@@ -118,6 +118,8 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
   const [body, setBody] = useState<'' | 'fleet' | Body>('')
   const [reach, setReach] = useState<'' | Reach>('')
   const [maxKm, setMaxKm] = useState('')
+  /** Rozładunek (B) najwyżej tyle km od bazy: kursy, po których pojazd kończy blisko domu. */
+  const [maxBKm, setMaxBKm] = useState('')
   const [distFrom, setDistFrom] = useState<'base' | 'fleet'>('base')
   const [text, setText] = useState(loadIn ?? '')
   /** Gdzie szukać wpisanej miejscowości: w załadunku, rozładunku albo w obu. */
@@ -142,6 +144,7 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
     setBody('')
     setReach('')
     setMaxKm('')
+    setMaxBKm('')
     setText('')
     setSearchIn('ab')
     setMinT('')
@@ -156,6 +159,7 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
   // Odległość A od bazy albo od najbliższego pojazdu (tam, gdzie skończy swoje zadania).
   const points: LngLat[] = distFrom === 'base' ? [base.pos] : vehicles.map((v) => queueEnd(v, now).pos)
   const distA = (o: Offer) => Math.min(...points.map((p) => km(p, o.from.pos)))
+  const distB = (o: Offer) => km(base.pos, o.to.pos)
 
   // Przedział, w którym ma się dać załadować: okno załadunku musi na niego zachodzić.
   const loadRange = loadDay === '' ? null : timeRange(now, Number(loadDay), loadFromH, loadToH)
@@ -166,6 +170,7 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
       (body === '' || (body === 'fleet' ? fitsFleet(o, caps) : o.bodies.includes(body))) &&
       (reach === '' || o.reach === reach) &&
       (maxKm === '' || distA(o) <= Number(maxKm)) &&
+      (maxBKm === '' || distB(o) <= Number(maxBKm)) &&
       (minT === '' || o.weightKg >= tons(minT)) &&
       (maxT === '' || o.weightKg <= tons(maxT)) &&
       (maxPal === '' || o.pallets <= Number(maxPal)) &&
@@ -256,6 +261,14 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
       align: 'right',
       title: 'W linii prostej',
     },
+    {
+      key: 'distB',
+      label: 'B od bazy',
+      render: (o) => `${distB(o)} km`,
+      sort: distB,
+      align: 'right',
+      title: 'Jak daleko od bazy kończy się kurs (rozładunek), w linii prostej. Przydaje się, żeby pod koniec dnia albo przed wolnym ściągnąć pojazd bliżej domu',
+    },
     ...(town
       ? [
           {
@@ -321,6 +334,9 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
             <option value="base">bazy</option>
             <option value="fleet">najbliższego pojazdu</option>
           </select>
+        </label>
+        <label title="Rozładunek blisko bazy: kurs, który ściąga pojazd do domu">
+          B do <input type="number" min={0} step={10} value={maxBKm} onChange={(e) => setMaxBKm(e.target.value)} placeholder="∞" /> km od bazy
         </label>
         <label>
           masa{' '}

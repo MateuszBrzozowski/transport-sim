@@ -131,6 +131,10 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
   const [loadDay, setLoadDay] = useState<'' | '0' | '1' | '2'>('')
   const [loadFromH, setLoadFromH] = useState('')
   const [loadToH, setLoadToH] = useState('')
+  /** Termin rozładunku: dzień (od dziś) i godziny; '' = kiedykolwiek. */
+  const [unloadDay, setUnloadDay] = useState<'' | '0' | '1' | '2' | '3'>('')
+  const [unloadFromH, setUnloadFromH] = useState('')
+  const [unloadToH, setUnloadToH] = useState('')
 
   const applyPreset = (i: number) => {
     const p = SIZE_PRESETS[i]
@@ -153,6 +157,9 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
     setLoadDay('')
     setLoadFromH('')
     setLoadToH('')
+    setUnloadDay('')
+    setUnloadFromH('')
+    setUnloadToH('')
   }
   const tons = (v: string) => Number(v.replace(',', '.')) * 1000
 
@@ -163,6 +170,8 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
 
   // Przedział, w którym ma się dać załadować: okno załadunku musi na niego zachodzić.
   const loadRange = loadDay === '' ? null : timeRange(now, Number(loadDay), loadFromH, loadToH)
+  // Rozładunek ma tylko termin („do …”): oferty, których termin wypada w podanym przedziale.
+  const unloadRange = unloadDay === '' ? null : timeRange(now, Number(unloadDay), unloadFromH, unloadToH)
 
   const caps: Capacity[] = fleetCapacities(vehicles, trailers)
   const filtered = offers.filter(
@@ -174,7 +183,8 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
       (minT === '' || o.weightKg >= tons(minT)) &&
       (maxT === '' || o.weightKg <= tons(maxT)) &&
       (maxPal === '' || o.pallets <= Number(maxPal)) &&
-      (!loadRange || (o.loadTo >= loadRange[0] && o.loadFrom < loadRange[1])),
+      (!loadRange || (o.loadTo >= loadRange[0] && o.loadFrom < loadRange[1])) &&
+      (!unloadRange || (o.deliverBy >= unloadRange[0] && o.deliverBy < unloadRange[1])),
   )
 
   // Wyszukiwanie miasta: najpierw zlecenia z tym miastem, pod belką najbliższe okolice.
@@ -359,6 +369,23 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
               {' '}
               od <input type="time" value={loadFromH} onChange={(e) => setLoadFromH(e.target.value)} /> do{' '}
               <input type="time" value={loadToH} onChange={(e) => setLoadToH(e.target.value)} />
+            </>
+          )}
+        </label>
+        <label title="Pokazuje oferty, których termin rozładunku („do …”) wypada w tym czasie">
+          rozładunek{' '}
+          <select value={unloadDay} onChange={(e) => setUnloadDay(e.target.value as typeof unloadDay)}>
+            <option value="">kiedykolwiek</option>
+            <option value="0">dziś</option>
+            <option value="1">jutro</option>
+            <option value="2">pojutrze</option>
+            <option value="3">za 3 dni</option>
+          </select>
+          {unloadDay !== '' && (
+            <>
+              {' '}
+              od <input type="time" value={unloadFromH} onChange={(e) => setUnloadFromH(e.target.value)} /> do{' '}
+              <input type="time" value={unloadToH} onChange={(e) => setUnloadToH(e.target.value)} />
             </>
           )}
         </label>

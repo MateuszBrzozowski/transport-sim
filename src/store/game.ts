@@ -151,6 +151,8 @@ interface GameState {
   cancelJob(vehicleId: string, jobIndex: number): void
   /** Przesuwa niezaczęte zadanie w kolejce pojazdu o `delta` miejsc; dojazdy liczy od nowa. */
   moveJob(vehicleId: string, jobIndex: number, delta: number): Promise<void>
+  /** Wyjazd niezaczętego zlecenia z kolejki: od razu albo tak, żeby zdążyć (pojazd stoi tam, gdzie skończył poprzednie). */
+  setJobDepart(vehicleId: string, jobIndex: number, onTime: boolean): Promise<void>
   /** Zatrudnia kandydata z rynku (na razie bez pojazdu). */
   hireDriver(candidateId: string): void
   /** Zwalnia kierowcę; pojazd musi stać w bazie bez zadań. */
@@ -383,6 +385,38 @@ export const useGame = create<GameState>()(
       }
 
       /** Dopisuje zadania zdjęte z kolejki z powrotem na jej koniec, z nowymi dojazdami. */
+      /**
+       * Układa od nowa niezaczęte zadania pojazdu (od `firstMovable`): `makeTail` dostaje je i zwraca nową listę
+       * (albo null, gdy zmiany nie da się zrobić). Dojazdy z serwera tras tylko tam, gdzie zmieniło się miejsce startu.
+       */
+      const retimeTail = async (vehicleId: string, makeTail: (old: Job[], keep: number) => Job[] | null, what: string) => {
+        const v = findVehicle(vehicleId)
+        if (!v || isBusy(vehicleId)) return
+        const now = nowInGame()
+        const keep = firstMovable(v, now)
+        const old = v.jobs.slice(keep)
+        const tail = makeTail(old, keep)
+        if (!tail) return
+        setBusy(vehicleId, true)
+        try {
+          const approaches = await fetchApproaches(v, keep, tail, now)
+          const cur = findVehicle(vehicleId)
+          const t = nowInGame()
+          // Przez czas wyznaczania tras kolejka mogła się zmienić (zadanie skończyło się albo zaczęło).
+          const keepNow = cur ? cur.jobs.length - old.length : -1
+          const unchanged =
+            cur && keepNow >= 0 && old.every((j, i) => cur.jobs[keepNow + i] === j) && firstMovable(cur, t) <= keepNow && sameStart(v, keep, cur, keepNow, t)
+          if (!unchanged) throw new Error('kolejka pojazdu zmieniła się w międzyczasie, spróbuj jeszcze raz')
+          const jobs = rebuildQueue(cur, keepNow, tail, approaches, orderOf, t, driverFor(vehicleId)?.hos ?? null)
+          set({ vehicles: get().vehicles.map((x) => (x.id === vehicleId ? { ...cur, jobs } : x)) })
+          log({ at: t, text: `${v.name}: ${what}` })
+        } catch (e) {
+          set({ notices: [...get().notices, notify(`${v.name}: nie zmieniono kolejki (${errMsg(e)})`, 'warn', { kind: 'vehicle', id: vehicleId })].slice(-NOTICE_LIMIT) })
+        } finally {
+          setBusy(vehicleId, false)
+        }
+      }
+
       const requeue = async (vehicleId: string, rest: Job[]) => {
         const v = findVehicle(vehicleId)
         if (!v) return
@@ -748,34 +782,30 @@ export const useGame = create<GameState>()(
 
         moveJob: async (vehicleId, jobIndex, delta) => {
           const v = findVehicle(vehicleId)
-          if (!v || isBusy(vehicleId)) return
-          const now = nowInGame()
-          const keep = firstMovable(v, now)
+          if (!v) return
           const to = jobIndex + delta
-          if (jobIndex < keep || to < keep || to >= v.jobs.length) return
-          const old = v.jobs.slice(keep)
-          const tail = [...old]
-          ;[tail[jobIndex - keep], tail[to - keep]] = [tail[to - keep], tail[jobIndex - keep]]
-          setBusy(vehicleId, true)
-          try {
-            const approaches = await fetchApproaches(v, keep, tail, now)
-            const cur = findVehicle(vehicleId)
-            const t = nowInGame()
-            // Przez czas wyznaczania tras kolejka mogła się zmienić (zadanie skończyło się albo zaczęło).
-            const keepNow = cur ? cur.jobs.length - old.length : -1
-            const unchanged =
-              cur && keepNow >= 0 && old.every((j, i) => cur.jobs[keepNow + i] === j) && firstMovable(cur, t) <= keepNow && sameStart(v, keep, cur, keepNow, t)
-            if (!unchanged) throw new Error('kolejka pojazdu zmieniła się w międzyczasie, spróbuj jeszcze raz')
-            const jobs = rebuildQueue(cur, keepNow, tail, approaches, orderOf, t, driverFor(vehicleId)?.hos ?? null)
-            set({ vehicles: get().vehicles.map((x) => (x.id === vehicleId ? { ...cur, jobs } : x)) })
-            const moved = v.jobs[jobIndex]
-            const what = moved.orderId ? `zlecenie #${orderOf(moved.orderId)?.no}` : 'powrót do bazy'
-            log({ at: t, text: `${v.name}: ${what} ${delta < 0 ? 'wcześniej' : 'później'} w kolejce` })
-          } catch (e) {
-            set({ notices: [...get().notices, notify(`${v.name}: nie zmieniono kolejki (${errMsg(e)})`, 'warn', { kind: 'vehicle', id: vehicleId })].slice(-NOTICE_LIMIT) })
-          } finally {
-            setBusy(vehicleId, false)
-          }
+          const moved = v.jobs[jobIndex]
+          const what = moved?.orderId ? `zlecenie #${orderOf(moved.orderId)?.no}` : 'powrót do bazy'
+          await retimeTail(vehicleId, (old, keep) => {
+            if (jobIndex < keep || to < keep || to >= v.jobs.length) return null
+            const tail = [...old]
+            ;[tail[jobIndex - keep], tail[to - keep]] = [tail[to - keep], tail[jobIndex - keep]]
+            return tail
+          }, `${what} ${delta < 0 ? 'wcześniej' : 'później'} w kolejce`)
+        },
+
+        setJobDepart: async (vehicleId, jobIndex, onTime) => {
+          const job = findVehicle(vehicleId)?.jobs[jobIndex]
+          if (!job || job.kind !== 'order' || !!job.departOnTime === onTime) return
+          const no = job.orderId ? orderOf(job.orderId)?.no : null
+          await retimeTail(vehicleId, (old, keep) => {
+            if (jobIndex < keep) return null
+            return old.map((j, i) => {
+              if (i !== jobIndex - keep) return j
+              const { departOnTime: _, ...rest } = j
+              return onTime ? { ...rest, departOnTime: true } : rest
+            })
+          }, `zlecenie #${no}: wyjazd ${onTime ? 'tak, żeby zdążyć' : 'od razu'}`)
         },
 
         hireDriver: (candidateId) => {

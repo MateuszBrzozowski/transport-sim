@@ -514,6 +514,7 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
   const revealOrder = useGame((s) => s.revealOrder)
   const cancelJob = useGame((s) => s.cancelJob)
   const moveJob = useGame((s) => s.moveJob)
+  const setJobDepart = useGame((s) => s.setJobDepart)
   const keep = firstMovable(v, now)
   const title = (j: Job, o: Order | null) => {
     if (o) return `#${o.no}: ${o.from.name} → ${o.to.name}`
@@ -583,6 +584,17 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
                   wyjazd {fmtWhen(jobDepartsAt(j), now)}
                   {load && ` · załadunek ${fmtWhen(load.startAt, now)}`} · koniec {fmtWhen(jobEndsAt(j), now)}
                 </p>
+              )}
+              {!started && j.kind === 'order' && (
+                <div className="depart" title="Przy „tak, żeby zdążyć” pojazd stoi tam, gdzie skończył poprzednie zadanie (kierowca odpoczywa), i rusza tak, żeby być na załadunku przed oknem">
+                  <span className="muted">Wyjazd:</span>
+                  <label>
+                    <input type="radio" disabled={busy} checked={!j.departOnTime} onChange={() => void setJobDepart(v.id, i, false)} /> od razu
+                  </label>
+                  <label>
+                    <input type="radio" disabled={busy} checked={!!j.departOnTime} onChange={() => void setJobDepart(v.id, i, true)} /> tak, żeby zdążyć
+                  </label>
+                </div>
               )}
               {late?.load && (
                 <p className="error">

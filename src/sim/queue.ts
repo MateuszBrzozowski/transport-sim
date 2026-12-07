@@ -43,14 +43,25 @@ export function orderPhases(
 ): Phase[] {
   const legs = orderLegs(o, toA, aToB)
   const direct = buildPhases(startAt, start, legs, hos)
+  if (!onTime) return direct
   const target = o.loadFrom - ARRIVE_EARLY_MS
-  const early = target - firstDrive({ phases: direct }).endAt
-  if (!onTime || early <= 0) return direct
+  const directDrive = firstDrive({ phases: direct })
+  const early = target - directDrive.endAt
+  const departAt = (depart: number) =>
+    buildPhases(startAt, start, [{ kind: 'wait', label: `Postój przed wyjazdem do: ${o.from.name}`, until: depart, depart: true }, ...legs], hos)
+  if (early <= 0) {
+    // Nie zdąży na pół godziny przed oknem, ale jeśli jazda zaczyna się od odpoczynku kierowcy
+    // (np. wieczorem po długim dniu), to i tak stoi na miejscu: pokazujemy to jako postój i wyjazd po nim.
+    const lead = directDrive.rests?.[0]?.atS === 0 ? directDrive.rests[0].ms : 0
+    if (!lead) return direct
+    const phases = departAt(startAt + lead)
+    return firstDrive({ phases }).endAt <= directDrive.endAt ? phases : direct
+  }
   // Przerwy kierowcy zależą od chwili wyjazdu, więc poprawiamy ją kilka razy.
   let depart = startAt + early
   let phases = direct
   for (let i = 0; i < 5; i++) {
-    phases = buildPhases(startAt, start, [{ kind: 'wait', label: `Postój przed wyjazdem do: ${o.from.name}`, until: depart, depart: true }, ...legs], hos)
+    phases = departAt(depart)
     const over = firstDrive({ phases }).endAt - target
     if (over <= 0 || depart <= startAt) return phases
     depart = Math.max(startAt, depart - over)

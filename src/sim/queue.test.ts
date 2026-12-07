@@ -168,4 +168,22 @@ describe('wyjazd na czas', () => {
     expect(drive.endAt).toBeLessThanOrEqual(T + 20 * H - ARRIVE_EARLY_MS)
     expect(drive.endAt).toBeGreaterThan(T + 20 * H - ARRIVE_EARLY_MS - 60_000)
   })
+
+  it('na czas po długim dniu: odpoczynek dobowy w miejscu i wyjazd rano, nie wieczorem', () => {
+    // Dzień pracy od T; o T+15,5 h kierowca jest w bazie i musi odpocząć, zanim gdziekolwiek pojedzie.
+    // Załadunek kilka minut drogi dalej, okno od T+25 h: po 9 h odpoczynku dojedzie po T+24,5 h, ale przed oknem.
+    const evening = T + 15.5 * H
+    const tired = { ...freshHos(T), at: evening, restMs: 0, dayStart: T, dayDriveMs: 9 * H, contDriveMs: 30 * 60_000 }
+    const near = road([0, 0], [0, 1], 0.1)
+    const p = orderPhases(evening, [0, 0], { ...o, loadFrom: T + 25 * H }, near, aToB, tired, true)
+    const job = { kind: 'order' as const, orderId: 'o', endPlaceName: 'B', phases: p }
+    const drive = p.find((x) => x.kind === 'drive')!
+    expect(p[0]).toMatchObject({ kind: 'wait', depart: true, startAt: evening })
+    expect(jobDepartsAt(job)).toBe(evening + 9 * H)
+    expect(drive.rests ?? []).toEqual([])
+    expect(drive.endAt).toBeLessThan(o.loadFrom + 15 * H)
+    // „Od razu” zostaje jak było: jazda z odpoczynkiem na początku.
+    const now = orderPhases(evening, [0, 0], { ...o, loadFrom: T + 25 * H }, near, aToB, tired, false)
+    expect(now[0]).toMatchObject({ kind: 'drive', startAt: evening })
+  })
 })

@@ -150,6 +150,9 @@ export function firstDrive(job: Pick<Job, 'phases'>): Extract<Phase, { kind: 'dr
   if (p?.kind !== 'drive') throw new Error('Zadanie bez jazdy')
   return p
 }
+/** Rozpoznanie zadania w kolejce (rozwinięta karta, wyróżnienie na mapie): zlecenie po id, reszta po rodzaju i starcie. */
+export const jobKey = (job: Job) => job.orderId ?? `${job.kind}@${job.phases[0].startAt}`
+
 export const jobEndsAt = (job: Job) => job.phases[job.phases.length - 1].endAt
 
 /** Indeks trwającego etapu; po zakończeniu zadania — ostatni. */

@@ -6,7 +6,7 @@ import {
 import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { useEffect, useRef } from 'react'
-import { vehicleView } from '../sim/job'
+import { jobKey, vehicleView } from '../sim/job'
 import { offerById } from '../sim/market'
 import type { LngLat, Offer } from '../sim/types'
 import { nowInGame, useGame } from '../store/game'
@@ -243,8 +243,11 @@ function syncStatic(map: MlMap) {
     ),
   )
 
-  // Punkty A i B: wybranej oferty/zlecenia albo bieżącego zlecenia wybranego pojazdu.
-  const vehicleOrderId = vehicles.find((v) => v.id === selectedVehicleId)?.jobs.find((j) => j.orderId)?.orderId
+  // Punkty A i B: wybranej oferty/zlecenia, zadania rozwiniętego w kolejce pojazdu albo jego bieżącego zlecenia.
+  const focusKey = selection?.kind === 'vehicle' ? (selection.job ?? null) : null
+  const selectedJobs = vehicles.find((v) => v.id === selectedVehicleId)?.jobs ?? []
+  const focusJob = focusKey ? (selectedJobs.find((j) => jobKey(j) === focusKey) ?? null) : null
+  const vehicleOrderId = focusKey ? focusJob?.orderId : selectedJobs.find((j) => j.orderId)?.orderId
   const highlightedId = selectedId ?? vehicleOrderId ?? null
   const highlighted: Offer | null = highlightedId
     ? (orders.find((o) => o.id === highlightedId) ?? offerById(seed, highlightedId))
@@ -260,17 +263,17 @@ function syncStatic(map: MlMap) {
     ),
   )
 
-  // Pozostała część tras pojazdów (wszystkie zadania z kolejki).
+  // Pozostała część tras pojazdów (wszystkie zadania z kolejki); zadanie rozwinięte w kolejce w całości i tylko ono wyróżnione.
   const now = nowInGame()
   source(map, 'job-routes').setData(
     fc(
       vehicles.flatMap((v) =>
         v.jobs.flatMap((job) =>
           job.phases.flatMap((p) =>
-            p.kind === 'drive' && p.endAt > now
+            p.kind === 'drive' && (p.endAt > now || job === focusJob)
               ? [
                   lineF(p.route.coords, {
-                    selected: v.id === selectedVehicleId || (!!job.orderId && job.orderId === selectedId),
+                    selected: focusJob ? job === focusJob : v.id === selectedVehicleId || (!!job.orderId && job.orderId === selectedId),
                     color: job.kind === 'order' && p === job.phases.find((x) => x.kind === 'drive') ? COLORS.approach : COLORS.drive,
                   }),
                 ]
@@ -355,13 +358,21 @@ function focusSelection(map: MlMap) {
   }
   if (selection.kind === 'vehicle') {
     const v = vehicles.find((x) => x.id === selection.id)
+    const job = selection.job ? v?.jobs.find((j) => jobKey(j) === selection.job) : null
+    if (job) return fitRoute(map, job.phases.flatMap((p) => (p.kind === 'drive' ? p.route.coords : [])))
     if (v && (v.jobs.length > 0 || !v.atBase)) map.easeTo({ center: vehicleView(v, nowInGame()).pos, duration: 700 })
     else map.easeTo({ center: base.pos, duration: 700 })
     return
   }
   const o = orders.find((x) => x.id === selection.id) ?? offerById(seed, selection.id)
   if (!o) return
-  const bounds = new LngLatBounds(o.from.pos, o.from.pos).extend(o.to.pos)
+  fitRoute(map, [o.from.pos, o.to.pos])
+}
+
+/** Przybliża mapę do punktów (trasy, A i B) w widocznej części mapy. */
+function fitRoute(map: MlMap, coords: LngLat[]) {
+  if (!coords.length) return
+  const bounds = coords.reduce((b, c) => b.extend(c), new LngLatBounds(coords[0], coords[0]))
   // Odstęp od brzegów mniejszy, gdy panel zasłania prawie całą mapę (inaczej trasa się nie zmieści).
   const visible = map.getContainer().clientHeight - (map.getPadding().bottom ?? 0)
   const padding = Math.max(10, Math.min(120, (visible - 60) / 2))

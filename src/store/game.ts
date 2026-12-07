@@ -42,7 +42,8 @@ export interface Plan {
 export type Selection =
   | { kind: 'offer'; id: string }
   | { kind: 'order'; id: string }
-  | { kind: 'vehicle'; id: string }
+  /** `job`: zadanie z kolejki rozwinięte w panelu (`jobKey`), wyróżnione na mapie. */
+  | { kind: 'vehicle'; id: string; job?: string }
   | { kind: 'trailer'; id: string }
   | { kind: 'driver'; id: string }
   | { kind: 'base' }
@@ -120,6 +121,8 @@ interface GameState {
   drawerSize: DrawerSize
   setDrawer(tab: DrawerTab | null, size?: DrawerSize): void
   selectVehicle(id: string): void
+  /** Wyróżnia zadanie z kolejki wybranego pojazdu na mapie (null = cała kolejka). */
+  focusJob(vehicleId: string, key: string | null): void
   selectTrailer(id: string): void
   selectDriver(id: string): void
   selectBase(): void
@@ -545,6 +548,8 @@ export const useGame = create<GameState>()(
         },
 
         selectVehicle: (id) => set({ selection: { kind: 'vehicle', id }, plan: null }),
+
+        focusJob: (vehicleId, key) => set({ selection: key ? { kind: 'vehicle', id: vehicleId, job: key } : { kind: 'vehicle', id: vehicleId } }),
 
         selectTrailer: (id) => set({ selection: { kind: 'trailer', id }, plan: null }),
 

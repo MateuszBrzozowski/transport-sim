@@ -245,6 +245,7 @@ select.driver-change { max-width: 120px; font: inherit; font-size: 12px; padding
 ol.queue { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .job-card { border: 1px solid var(--border-soft); border-radius: 8px; background: var(--surface-2); padding: 7px 9px 5px; font-size: 13px; }
 .job-card.running { border-color: var(--accent); }
+.job-card.focused { box-shadow: 0 0 0 2px var(--accent-text); }
 .job-card.late { border-left: 3px solid var(--b-red); }
 .job-card.job-base { border-style: dashed; border-color: color-mix(in srgb, var(--st-base) 55%, transparent); background: color-mix(in srgb, var(--st-base) 8%, transparent); }
 .job-card.job-trailer { border-style: dashed; border-color: color-mix(in srgb, var(--st-work) 55%, transparent); background: color-mix(in srgb, var(--st-work) 7%, transparent); }

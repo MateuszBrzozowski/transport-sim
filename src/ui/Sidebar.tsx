@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from 'react'
 import { cancelTerms, findJob, lateness, orderStage, planLateness } from '../sim/contract'
-import { hosAt, jobDepartsAt, jobEndsAt, queueEnd, vehicleView } from '../sim/job'
+import { hosAt, jobDepartsAt, jobEndsAt, jobKey, queueEnd, vehicleView } from '../sim/job'
 import { REACH_NAMES, isOnMarket, offerById } from '../sim/market'
 import { ARRIVE_EARLY_MS, firstMovable, orderPhases } from '../sim/queue'
 import type { Job, Offer, Order, Phase, Trailer, Vehicle } from '../sim/types'
@@ -33,7 +33,7 @@ export function Sidebar() {
     <aside className="sidebar">
       {selection?.kind === 'offer' && <OfferDetails id={selection.id} />}
       {selection?.kind === 'order' && <OrderDetails id={selection.id} />}
-      {selection?.kind === 'vehicle' && <VehicleDetails id={selection.id} />}
+      {selection?.kind === 'vehicle' && <VehicleDetails key={selection.id} id={selection.id} />}
       {selection?.kind === 'trailer' && <TrailerDetails id={selection.id} />}
       {selection?.kind === 'driver' && <DriverDetails id={selection.id} />}
       {selection?.kind === 'base' && <BaseDetails />}
@@ -566,7 +566,9 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
   const cancelJob = useGame((s) => s.cancelJob)
   const moveJob = useGame((s) => s.moveJob)
   const setJobDepart = useGame((s) => s.setJobDepart)
-  // Rozwinięte karty (po zleceniu albo rodzaju zadania): przetrwają przeliczenie kolejki.
+  const focusJob = useGame((s) => s.focusJob)
+  const focused = useGame((s) => (s.selection?.kind === 'vehicle' ? s.selection.job : undefined))
+  // Rozwinięte karty: przetrwają przeliczenie kolejki (zlecenie po id). Ostatnio rozwinięta jest wyróżniona na mapie.
   const [open, setOpen] = useState<string[]>([])
   const keep = firstMovable(v, now)
   const remove = (i: number, o: Order | null) => {
@@ -593,15 +595,19 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
           const loaded = j.kind === 'order' && !!load && now >= load.startAt
           const started = i < keep
           const running = started && i === 0
-          const key = j.orderId ?? `${j.kind}-${i}`
+          const key = jobKey(j)
           const expanded = open.includes(key)
-          const toggle = () => setOpen(expanded ? open.filter((k) => k !== key) : [...open, key])
+          const toggle = () => {
+            setOpen(expanded ? open.filter((k) => k !== key) : [...open, key])
+            if (!expanded) focusJob(v.id, key)
+            else if (focused === key) focusJob(v.id, null)
+          }
           const km = j.phases.reduce((sum, p) => sum + (p.kind === 'drive' ? p.route.distanceM : 0), 0)
           const kind = o ? 'order' : j.kind === 'trailer' ? 'trailer' : 'base'
           return (
             <li
               key={`${j.orderId ?? j.kind}-${j.phases[0].startAt}`}
-              className={['job-card', `job-${kind}`, running ? 'running' : '', late?.load || late?.delivery ? 'late' : ''].join(' ')}
+              className={['job-card', `job-${kind}`, running ? 'running' : '', focused === key ? 'focused' : '', late?.load || late?.delivery ? 'late' : ''].join(' ')}
             >
               <div className="job-head">
                 <span className="job-no" title={running ? 'W trakcie' : `${i + 1}. w kolejce`}>

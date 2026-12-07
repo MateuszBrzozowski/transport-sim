@@ -125,7 +125,13 @@ function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
   const basket = useGame((s) => s.basket)
   const onTime = useGame((s) => s.departOnTime)
   const vehicleId = useGame((s) => s.basketVehicleId)
-  const setVehicle = useGame((s) => s.setBasketVehicle)
+  const setBasketVehicle = useGame((s) => s.setBasketVehicle)
+  const selectVehicle = useGame((s) => s.selectVehicle)
+  // Wybór pojazdu na giełdzie pokazuje go też w panelu bocznym (kolejka, kierowca).
+  const setVehicle = (id: string | null) => {
+    setBasketVehicle(id)
+    if (id) selectVehicle(id)
+  }
 
   // Tryb „dla pojazdu” (ten sam pojazd co w koszyku): start tam i wtedy, gdzie pojazd będzie wolny,
   // po kolejce i (opcjonalnie) po kursach z koszyka. Każda oferta dostaje szacunek, czy zdąży.

@@ -508,7 +508,7 @@ export const useGame = create<GameState>()(
 
         setBasketVehicle: (id) => set({ basketVehicleId: id }),
         searchForVehicle: (id) => {
-          set({ basketVehicleId: id })
+          set({ basketVehicleId: id, selection: { kind: 'vehicle', id }, plan: null })
           get().setDrawer('market')
         },
 

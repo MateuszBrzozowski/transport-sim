@@ -110,10 +110,26 @@ Wynik z 2026-12-07 (zysk na tydzień na pojazd, model):
 | Solówka firanka, ogłoszenia + giełda | 1,7 tys. | 1,8 tys. | 3,9 tys. |
 | Zestaw firanka, giełda | 2,8 tys. | 2,5 tys. | 5,1 tys. |
 
-**Problem:** większy pojazd zarabia mniej niż bus, więc awans się nie opłaca. Bus bez tachografu jeździ 15 h dziennie, 7 dni
-w tygodniu, a krótkie kursy z ogłoszeń mają wysoką opłatę za kurs (200 zł). Solówka i zestaw mają limity jazdy (56 h w tygodniu),
-jadą wolniej, palą 2–3 razy więcej i mają 3–6 razy wyższą ratę. Nawet stawki z górnej granicy rynku dają solówce ok. 0,6 busa.
-Do decyzji: jak to wyrównać (patrz rozmowa z 2026-12-07).
+**Problem:** większy pojazd zarabiał mniej niż bus, więc awans się nie opłacał. Bus bez tachografu jeździ 15 h dziennie, 7 dni
+w tygodniu, a krótkie kursy z ogłoszeń miały wysoką opłatę za kurs (200 zł). Solówka i zestaw mają limity jazdy (56 h w tygodniu),
+jadą wolniej, palą 2–3 razy więcej i mają 3–6 razy wyższą ratę.
+
+**Decyzja (2026-12-07): bus w dół, ciężarówki w górę, stawki realne.** Bus 120 zł + 1,90 zł/km (dolna granica rynku),
+solówka 300 zł + 4,50 zł/km, zestaw 450 zł + 6 zł/km (górna granica). Wynik modelu po zmianie (zysk na tydzień na pojazd):
+
+| Pojazd | Zasady z gry | Gdyby kierowca busa miał wolną niedzielę |
+|---|---|---|
+| Bus blaszak, ogłoszenia | 3,4 tys. | 2,5 tys. |
+| Bus blaszak, ogłoszenia + giełda | 4,4 tys. | 3,3 tys. |
+| Solówka firanka, ogłoszenia + giełda | 4,4 tys. | 4,1 tys. |
+| Zestaw firanka, giełda | 5,1 tys. | 4,7 tys. |
+
+- Ciężarówki mają już odpoczynek tygodniowy (tachograf), więc wolna niedziela zmienia tylko busy. Bez niej bus ≈ solówka.
+  Odpoczynek tygodniowy dla kierowcy busa (kodeks pracy: 35 h raz w tygodniu) to kolejny krok, do zrobienia w `hos.ts`.
+- Zysk na kurs: bus ok. 260 zł, solówka ok. 430 zł, zestaw ok. 580 zł, czyli większy pojazd to mniej planowania na złotówkę.
+- Zysk na 1000 zł ceny maleje z klasą (bus 38, solówka 11,5, zestaw 7,7 zł na tydzień): mała flota jest tania, duża wymaga kapitału.
+- Bus z plandeką (10 palet) zarabia mniej niż blaszak: droższy, pali więcej, a ogłoszenia busowe mają najwyżej 5 palet.
+  Do przemyślenia: ładunki na 6–10 palet dla busów z plandeką.
 
 ## Na później (bez decyzji)
 

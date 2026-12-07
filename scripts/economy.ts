@@ -93,11 +93,12 @@ interface Variant {
   rates?: Partial<Record<LoadTier, [perTrip: number, perKm: number]>>
 }
 
-const VARIANTS: Variant[] = [
-  { label: 'Obecne zasady', sundayOff: false },
+const ALL_VARIANTS: Variant[] = [
+  { label: 'Zasady z gry', sundayOff: false },
   { label: 'Niedziela wolna', sundayOff: true },
-  { label: 'Niedziela wolna, solówka 300 + 4,5 zł/km, zestaw 450 + 6 zł/km', sundayOff: true, rates: { rigid: [300, 4.5], full: [450, 6] } },
 ]
+/** `ECON_VARIANTS=0,3` liczy tylko wybrane warianty (indeksy), bo cały model trwa kilka minut. */
+const VARIANTS = process.env.ECON_VARIANTS ? process.env.ECON_VARIANTS.split(',').map((i) => ALL_VARIANTS[Number(i)]) : ALL_VARIANTS
 
 /** Stawka oferty w wariancie: ta sama oferta przeliczona z innej opłaty za kurs i stawki za km. */
 function priceIn(variant: Variant, o: Offer): number {

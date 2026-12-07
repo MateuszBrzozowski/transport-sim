@@ -30,14 +30,14 @@ describe('stawki', () => {
   it('opłata za kurs + km × stawka, z dopłatą za zabudowę', () => {
     const tarp = { weightKg: 20000, pallets: 33, bodies: ['tarp' as const] }
     // Łódź–Częstochowa, pełny ładunek
-    expect(offerPrice({ ...tarp, estKm: 125 }, 0)).toBe(1030)
-    expect(offerPrice({ ...tarp, estKm: 400 }, 0)).toBe(2400)
-    expect(offerPrice({ ...tarp, estKm: 10 }, 0)).toBe(450)
-    expect(offerPrice({ ...tarp, bodies: ['reefer'], estKm: 400 }, 0)).toBe(2880)
+    expect(offerPrice({ ...tarp, estKm: 125 }, 0)).toBe(1200)
+    expect(offerPrice({ ...tarp, estKm: 400 }, 0)).toBe(2850)
+    expect(offerPrice({ ...tarp, estKm: 10 }, 0)).toBe(510)
+    expect(offerPrice({ ...tarp, bodies: ['reefer'], estKm: 400 }, 0)).toBe(3420)
     // Towar na plandekę lub chłodnię: bez dopłaty (wg tańszej zabudowy).
-    expect(offerPrice({ ...tarp, bodies: ['tarp', 'reefer'], estKm: 400 }, 0)).toBe(2400)
-    expect(offerPrice({ ...tarp, estKm: 400 }, 1)).toBe(2760)
-    expect(offerPrice({ weightKg: 800, pallets: 4, bodies: ['box'], estKm: 125 }, 0)).toBe(500)
+    expect(offerPrice({ ...tarp, bodies: ['tarp', 'reefer'], estKm: 400 }, 0)).toBe(2850)
+    expect(offerPrice({ ...tarp, estKm: 400 }, 1)).toBe(3280)
+    expect(offerPrice({ weightKg: 800, pallets: 4, bodies: ['box'], estKm: 125 }, 0)).toBe(360)
   })
   it('krótkie kursy droższe za km niż długie', () => {
     const tarp = { weightKg: 20000, pallets: 33, bodies: ['tarp' as const] }
@@ -47,9 +47,9 @@ describe('stawki', () => {
     const offers = [0, 1, 2, 3, 4].flatMap((s) => slotOffers(7, 5_000_000 + s))
     expect(offers.length).toBeGreaterThan(0)
     for (const o of offers) {
-      expect(o.price).toBeGreaterThanOrEqual(120)
+      expect(o.price).toBeGreaterThanOrEqual(100)
       // Na dłuższych kursach zł/km bliskie rynkowemu (najwyżej: laweta +40%, szum +15%, opłata za kurs).
-      if (o.estKm >= 200) expect(o.price / o.estKm).toBeLessThan((5 + 400 / 200) * 1.4 * 1.15 + 0.1)
+      if (o.estKm >= 200) expect(o.price / o.estKm).toBeLessThan((6 + 450 / 200) * 1.4 * 1.15 + 0.1)
     }
   })
 })

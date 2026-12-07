@@ -124,6 +124,9 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
   const [text, setText] = useState(loadIn ?? '')
   /** Gdzie szukać wpisanej miejscowości: w załadunku, rozładunku albo w obu. */
   const [searchIn, setSearchIn] = useState<'ab' | 'a' | 'b'>(loadIn ? 'a' : 'ab')
+  /** Druga miejscowość przy „Załadunek” (dokąd) albo „Rozładunek” (skąd), z promieniem w km ('' = sama nazwa). */
+  const [otherText, setOtherText] = useState('')
+  const [otherKm, setOtherKm] = useState('30')
   const [minT, setMinT] = useState('')
   const [maxT, setMaxT] = useState('')
   const [maxPal, setMaxPal] = useState('')
@@ -151,6 +154,7 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
     setMaxBKm('')
     setText('')
     setSearchIn('ab')
+    setOtherText('')
     setMinT('')
     setMaxT('')
     setMaxPal('')
@@ -173,6 +177,15 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
   // Rozładunek ma tylko termin („do …”): oferty, których termin wypada w podanym przedziale.
   const unloadRange = unloadDay === '' ? null : timeRange(now, Number(unloadDay), unloadFromH, unloadToH)
 
+  // Druga strona kursu: przy szukaniu po załadunku zawężamy rozładunek (i odwrotnie), po nazwie albo w promieniu.
+  const otherQ = searchIn === 'ab' ? '' : normalizeName(otherText)
+  const otherTown = otherQ.length >= 2 ? findTown(otherText) : null
+  const otherEnd = (o: Offer) => (searchIn === 'a' ? o.to : o.from)
+  const otherOk = (o: Offer) =>
+    otherQ.length < 2 ||
+    nameMatches(otherEnd(o).name, otherQ) ||
+    (otherKm !== '' && !!otherTown && km(otherTown.pos, otherEnd(o).pos) <= Number(otherKm))
+
   const caps: Capacity[] = fleetCapacities(vehicles, trailers)
   const filtered = offers.filter(
     (o) =>
@@ -184,7 +197,8 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
       (maxT === '' || o.weightKg <= tons(maxT)) &&
       (maxPal === '' || o.pallets <= Number(maxPal)) &&
       (!loadRange || (o.loadTo >= loadRange[0] && o.loadFrom < loadRange[1])) &&
-      (!unloadRange || (o.deliverBy >= unloadRange[0] && o.deliverBy < unloadRange[1])),
+      (!unloadRange || (o.deliverBy >= unloadRange[0] && o.deliverBy < unloadRange[1])) &&
+      otherOk(o),
   )
 
   // Wyszukiwanie miasta: najpierw zlecenia z tym miastem, pod belką najbliższe okolice.
@@ -321,6 +335,18 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
             </button>
           ))}
         </div>
+        {searchIn !== 'ab' && (
+          <div className="search-group" title={searchIn === 'a' ? 'Dokąd: miejsce rozładunku' : 'Skąd: miejsce załadunku'}>
+            <span className="search-label">{searchIn === 'a' ? '→ rozładunek' : '← załadunek'}</span>
+            <input type="search" placeholder="Miejscowość…" value={otherText} onChange={(e) => setOtherText(e.target.value)} />
+            <select value={otherKm} onChange={(e) => setOtherKm(e.target.value)} title="Także miejscowości w promieniu (w linii prostej)">
+              <option value="">tylko ta</option>
+              <option value="30">+30 km</option>
+              <option value="50">+50 km</option>
+              <option value="100">+100 km</option>
+            </select>
+          </div>
+        )}
         <select value={body} onChange={(e) => setBody(e.target.value as typeof body)}>
           <option value="">Każda zabudowa</option>
           <option value="fleet">Pasuje do mojej floty</option>

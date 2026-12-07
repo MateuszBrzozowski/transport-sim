@@ -72,4 +72,11 @@ describe('ogłoszenia z okolic bazy i pojazdów', () => {
     expect(home).toBeGreaterThan(0.2)
     for (const o of all.slice(0, 10)) expect(adById(4, o.id)).toEqual(o)
   })
+  it('busowe do 10 palet: część tylko dla busa z plandeką (ponad 5 palet)', () => {
+    const vans = activeAds(5, T0).filter((o) => loadTier(o) === 'van')
+    expect(vans.every((o) => o.pallets <= 10)).toBe(true)
+    const big = vans.filter((o) => o.pallets > 5).length / vans.length
+    expect(big).toBeGreaterThan(0.03)
+    expect(big).toBeLessThan(0.3)
+  })
 })

@@ -125,14 +125,28 @@ solówka 300 zł + 4,50 zł/km, zestaw 450 zł + 6 zł/km (górna granica). Wyni
 | Solówka firanka, ogłoszenia + giełda | 4,4 tys. | 4,1 tys. |
 | Zestaw firanka, giełda | 5,1 tys. | 4,7 tys. |
 
-- Ciężarówki mają już odpoczynek tygodniowy (tachograf), więc wolna niedziela zmienia tylko busy. Bez niej bus ≈ solówka.
-  Odpoczynek tygodniowy dla kierowcy busa (kodeks pracy: 35 h raz w tygodniu) to kolejny krok, do zrobienia w `hos.ts`.
-- Zysk na kurs: bus ok. 260 zł, solówka ok. 430 zł, zestaw ok. 580 zł, czyli większy pojazd to mniej planowania na złotówkę.
-- Zysk na 1000 zł ceny maleje z klasą (bus 38, solówka 11,5, zestaw 7,7 zł na tydzień): mała flota jest tania, duża wymaga kapitału.
-- Bus z plandeką (10 palet) zarabia mniej niż blaszak: droższy, pali więcej, a ogłoszenia busowe mają najwyżej 5 palet.
-  Do przemyślenia: ładunki na 6–10 palet dla busów z plandeką.
+Potem (też 2026-12-07) dwa kroki z tej samej rozmowy:
+- **Wolne dla kierowcy busa: 35 h raz w tygodniu** (kodeks pracy), najpóźniej po 6 dobach (`VAN_WEEKLY_REST` w `hos.ts`).
+  Ciężarówki miały już odpoczynek tygodniowy (tachograf), a bus jeździł 7 dni w tygodniu i zarabiał tyle co solówka.
+- **Ładunki busowe na 6–10 palet** (lekkie: opakowania, styropian, meble na paletach, lekka drobnica), które zmieści tylko
+  bus z plandeką; stawka +30% (`VAN_BIG_LOAD`). Wcześniej plandeka zarabiała mniej niż blaszak (droższa, więcej pali, a ogłoszenia miały najwyżej 5 palet).
+
+Wynik modelu po wszystkich zmianach (zysk na tydzień na pojazd, „Zasady z gry”):
+
+| Pojazd | Ogłoszenia | Ogłoszenia + giełda | Zysk na kurs | Zysk na 1000 zł ceny |
+|---|---|---|---|---|
+| Bus blaszak | 2,4 tys. | 3,0 tys. | ok. 200 zł | 26 zł |
+| Bus plandeka | 2,5 tys. | 3,3 tys. | ok. 210 zł | 19 zł |
+| Solówka firanka | 3,3 tys. | 4,4 tys. | ok. 420 zł | 12 zł |
+| Zestaw firanka | | 5,0 tys. (sama giełda) | ok. 590 zł | 7,5 zł |
+
+- Większy pojazd zarabia więcej i wymaga mniej planowania na złotówkę (zysk na kurs rośnie z klasą).
+- Zysk na 1000 zł ceny maleje z klasą: mała flota jest tania, duża wymaga kapitału (i banku).
+- Solówka ≈ 1,3–1,5 busa, zestaw ≈ 1,7 busa: flota busów ma sens (dużo planowania), ciężarówki to mniej klikania.
 
 ## Na później (bez decyzji)
 
-- Kolejne etapy (2, 3) i co jeszcze odblokowują (np. stali klienci, kontrakty).
+- Kolejne etapy (2, 3) i co jeszcze odblokowują.
+- **Stali klienci / kontrakty** (2026-12-07): później, nie na start. Mają sens przy większej flocie, a klient musi firmie ufać,
+  więc odblokowanie w okolicy dostępu do giełdy (tuż przed albo po).
 - Strojenie progów banku i giełdy po kilku dniach grania.

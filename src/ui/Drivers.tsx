@@ -60,12 +60,14 @@ export function HosInfo({ d, now }: { d: Driver; now: number }) {
     return (
       <dl>
         <dt>Zasady</dt>
-        <dd title="Bus do 3,5 t w kraju nie ma tachografu">bus bez tachografu: tylko odpoczynek nocny</dd>
+        <dd title="Bus do 3,5 t w kraju nie ma tachografu">bus bez tachografu: odpoczynek nocny i wolne raz w tygodniu</dd>
         {dutyDay}
         <dt>Jazda w dniu pracy</dt>
         <dd>{hrs(s.dayDriveMs)}</dd>
         <dt>W tygodniu</dt>
         <dd>{hrs(s.weekDriveMs)}</dd>
+        <dt>Wolne (35 h)</dt>
+        <dd>najpóźniej {fmtWhen(s.weeklyDueAt, now)}</dd>
         {resting}
       </dl>
     )
@@ -113,27 +115,37 @@ export function HosOutlookInfo({ d, now }: { d: Driver; now: number }) {
           {r && (
             <li>
               Stoi od {hrs(r.forMs)}.{' '}
-              {r.dailyLeftMs === 0 ? 'Wyspany: może jechać.' : `Jeszcze ${hrs(r.dailyLeftMs)} postoju i zaliczy odpoczynek nocny.`}
+              {r.weeklyLeftMs === 0
+                ? 'Wolne zaliczone (termin następnego liczy się od końca tego postoju).'
+                : r.dailyLeftMs === 0
+                  ? `Wyspany: może jechać. Jeszcze ${hrs(r.weeklyLeftMs)} postoju i zaliczy wolne.`
+                  : `Jeszcze ${hrs(r.dailyLeftMs)} postoju i zaliczy odpoczynek nocny.`}
             </li>
           )}
           <li>
             {o.next.driveMs > 0 ? (
               <>
-                W tym dniu pracy może jeszcze jechać <strong>{hrs(o.next.driveMs)}</strong>, potem śpi {hrs(o.next.restMs)}.
+                {o.next.kind === 'weekly' ? 'Do wolnego' : 'W tym dniu pracy'} może jeszcze jechać <strong>{hrs(o.next.driveMs)}</strong>, potem{' '}
+                {o.next.kind === 'weekly' ? 'ma wolne' : 'śpi'} {hrs(o.next.restMs)}.
               </>
             ) : (
               <>
-                Teraz musi się <strong>przespać</strong> ({hrs(o.next.restMs)}), zanim znowu pojedzie.
+                Teraz musi {o.next.kind === 'weekly' ? <strong>mieć wolne</strong> : <strong>się przespać</strong>} ({hrs(o.next.restMs)}), zanim znowu pojedzie.
               </>
             )}
+          </li>
+          <li>
+            <strong>Wolne (35 h)</strong> musi zacząć najpóźniej {fmtWhen(o.weeklyDueAt, now)}, wtedy będzie wolny do {fmtWhen(o.weeklyFreeUntil, now)}. Możesz dać
+            wolne wcześniej: wystarczy, że postoi co najmniej 35 h (np. weekend w bazie). Potem termin liczy się od nowa, 6 dób od końca wolnego.
           </li>
         </ul>
         <details className="rules">
           <summary>Zasady w skrócie (bus)</summary>
           <ul>
-            <li>Bus do 3,5 t w kraju nie ma tachografu: nie obowiązują przerwy co 4,5 h, limity jazdy w dniu i tygodniu ani odpoczynek tygodniowy.</li>
+            <li>Bus do 3,5 t w kraju nie ma tachografu: nie obowiązują przerwy co 4,5 h ani limity jazdy w dniu i tygodniu.</li>
             <li>Kierowca musi się jednak wyspać: odpoczynek nocny 9 h musi się zmieścić w 24 h od początku dnia pracy, więc dzień pracy trwa najwyżej 15 h.</li>
-            <li>Każdy postój co najmniej 9 h (w bazie, czekanie na okno) liczy się jako odpoczynek nocny.</li>
+            <li>Raz w tygodniu wolne: 35 h bez pracy (kodeks pracy), najpóźniej po 6 dobach od poprzedniego. Jeśli wypadnie w trasie, kierowca stanie tam, gdzie będzie.</li>
+            <li>Każdy postój co najmniej 9 h (w bazie, czekanie na okno) liczy się jako odpoczynek nocny, a co najmniej 35 h jako wolne.</li>
             <li>Po przesiadce na ciężarówkę (kat. C) od razu obowiązują pełne zasady z tachografem.</li>
           </ul>
         </details>
@@ -275,7 +287,7 @@ function DriverGlance({ d, now }: { d: Driver; now: number }) {
   const h = useHos(d, now)
   const o = hosOutlook(h)
   const s = hosSummary(h)
-  const restName = h.noTacho && o.next.kind === 'daily' ? 'sen' : REST_NAMES[o.next.kind].toLowerCase()
+  const restName = h.noTacho && o.next.kind === 'daily' ? 'sen' : h.noTacho && o.next.kind === 'weekly' ? 'wolne' : REST_NAMES[o.next.kind].toLowerCase()
   const text =
     o.next.driveMs > 0
       ? `Może jechać jeszcze ${hrs(o.next.driveMs)}, potem ${restName} ${hrs(o.next.restMs)}.`

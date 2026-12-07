@@ -29,6 +29,11 @@ export const PER_TRIP: Record<LoadTier, number> = { van: 120, rigid: 300, full: 
 export const RATE_PER_KM: Record<LoadTier, number> = { van: 1.9, rigid: 4.5, full: 6 }
 /** Dopłata za specjalną zabudowę (ułamek stawki). */
 export const BODY_SURCHARGE: Partial<Record<Body, number>> = { reefer: 0.2, tank: 0.25, silo: 0.25, lowbed: 0.4 }
+/**
+ * Ładunek busowy na więcej niż 5 palet (zmieści go tylko bus z plandeką, nie blaszak) jest droższy o tyle (ułamek stawki):
+ * bus 10-paletowy bierze za km więcej niż furgon, ale mniej niż solówka.
+ */
+export const VAN_BIG_LOAD = { pallets: 5, surcharge: 0.3 }
 /** Zabudowy, które są tylko na naczepach: zawsze pełny ładunek. */
 const TRAILER_ONLY: Body[] = ['tank', 'silo', 'lowbed']
 /** Szum stawki: ±15%. */
@@ -48,7 +53,8 @@ export function loadTier(o: Pick<Offer, 'weightKg' | 'pallets' | 'bodies'>): Loa
 export function offerPrice(o: Pick<Offer, 'weightKg' | 'pallets' | 'bodies' | 'estKm'>, noise: number): number {
   const tier = loadTier(o)
   const base = PER_TRIP[tier] + o.estKm * RATE_PER_KM[tier]
-  const surcharge = Math.min(...o.bodies.map((b) => BODY_SURCHARGE[b] ?? 0))
+  const big = tier === 'van' && o.pallets > VAN_BIG_LOAD.pallets ? VAN_BIG_LOAD.surcharge : 0
+  const surcharge = Math.min(...o.bodies.map((b) => BODY_SURCHARGE[b] ?? 0)) + big
   return Math.round((base * (1 + surcharge) * (1 + noise * PRICE_NOISE)) / 10) * 10
 }
 

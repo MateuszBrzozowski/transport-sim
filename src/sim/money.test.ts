@@ -38,6 +38,8 @@ describe('stawki', () => {
     expect(offerPrice({ ...tarp, bodies: ['tarp', 'reefer'], estKm: 400 }, 0)).toBe(2850)
     expect(offerPrice({ ...tarp, estKm: 400 }, 1)).toBe(3280)
     expect(offerPrice({ weightKg: 800, pallets: 4, bodies: ['box'], estKm: 125 }, 0)).toBe(360)
+    // Bus: ponad 5 palet (tylko plandeka) +30%.
+    expect(offerPrice({ weightKg: 800, pallets: 8, bodies: ['tarp', 'box'], estKm: 125 }, 0)).toBe(460)
   })
   it('krótkie kursy droższe za km niż długie', () => {
     const tarp = { weightKg: 20000, pallets: 33, bodies: ['tarp' as const] }

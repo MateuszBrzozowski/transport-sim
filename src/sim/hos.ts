@@ -9,8 +9,9 @@
  * Stan liczymy z czasu: `advance` przesuwa go o odcinek jazdy, pracy (załadunek, rozładunek) albo postoju.
  * Każdy postój jest odpoczynkiem (czekanie na załadunek, stanie w bazie, wolny pojazd).
  *
- * Busy (do 3,5 t, kraj) nie mają tachografu (`noTacho`): tylko odpoczynek nocny 9 h, który musi się zmieścić
- * w 24 h od początku dnia pracy (dzień do 15 h). Bez przymusowych przerw, limitów jazdy i odpoczynku tygodniowego.
+ * Busy (do 3,5 t, kraj) nie mają tachografu (`noTacho`): odpoczynek nocny 9 h, który musi się zmieścić
+ * w 24 h od początku dnia pracy (dzień do 15 h), i wolne raz w tygodniu (kodeks pracy: 35 h, najpóźniej po 6 dobach).
+ * Bez przymusowych przerw i limitów jazdy.
  */
 
 export const MIN = 60_000
@@ -30,6 +31,11 @@ export const WEEKLY_REST = 45 * H
 export const WEEKLY_DUE = 144 * H
 /** Bus bez tachografu: odpoczynek nocny. */
 export const NIGHT_REST = 9 * H
+/** Bus bez tachografu: wolne raz w tygodniu (kodeks pracy, art. 133: 35 h nieprzerwanego odpoczynku). */
+export const VAN_WEEKLY_REST = 35 * H
+
+/** Odpoczynek tygodniowy w zasadach kierowcy: 45 h z tachografem, 35 h w busie. */
+export const weeklyRestOf = (h: Pick<Hos, 'noTacho'>) => (h.noTacho ? VAN_WEEKLY_REST : WEEKLY_REST)
 
 export type RestKind = 'break' | 'daily' | 'weekly'
 
@@ -133,7 +139,7 @@ function step(h: Hos, ms: number, act: Activity): Hos {
     if (restMs >= (h.noTacho ? NIGHT_REST : REDUCED_REST) && (h.noTacho || restMs >= DAILY_REST || h.reducedUsed < REDUCED_MAX)) {
       next = { ...next, dayDriveMs: 0, dayStart: null, dayExt: false }
     }
-    if (restMs >= WEEKLY_REST) next = { ...next, reducedUsed: 0, weeklyRestEnd: next.at }
+    if (restMs >= weeklyRestOf(h)) next = { ...next, reducedUsed: 0, weeklyRestEnd: next.at }
     return next
   }
   const w = beginWork(h)
@@ -196,7 +202,11 @@ export interface Allowance {
 /** Ile kierowca może jechać od chwili `h.at`, zanim musi stanąć. */
 export function allowance(h0: Hos): Allowance {
   const h = beginWork(rollWeek(h0))
-  if (h.noTacho) return { ms: Math.max(0, dutyEnd(h) - h.at), kind: 'daily' }
+  if (h.noTacho) {
+    const weekly = h.weeklyRestEnd + WEEKLY_DUE - h.at
+    const daily = dutyEnd(h) - h.at
+    return weekly <= daily ? { ms: Math.max(0, weekly), kind: 'weekly' } : { ms: Math.max(0, daily), kind: 'daily' }
+  }
   const dayLimit = h.dayExt || h.extUsed < EXT_PER_WEEK ? DAY_DRIVE_EXT : DAY_DRIVE
   const weekLeft = Math.min(WEEK_DRIVE - h.weekDriveMs, TWO_WEEK_DRIVE - h.prevWeekDriveMs - h.weekDriveMs)
   const limits: Allowance[] = [
@@ -217,6 +227,7 @@ export function allowance(h0: Hos): Allowance {
 export function restLength(h: Hos, kind: RestKind): number {
   if (kind === 'break') return BREAK
   if (kind === 'daily') return dailyRestMs(h)
+  if (h.noTacho) return VAN_WEEKLY_REST
   // Tygodniowy: 45 h, a jeśli wyczerpany jest limit jazdy w tygodniu, to do poniedziałku.
   const w = rollWeek(h)
   const weekLeft = Math.min(WEEK_DRIVE - w.weekDriveMs, TWO_WEEK_DRIVE - w.prevWeekDriveMs - w.weekDriveMs)
@@ -258,7 +269,7 @@ export function planDrive(h0: Hos, driveMs: number): { rests: PlannedRest[]; end
 /** Odpoczynek potrzebny przed pracą (załadunek, rozładunek) trwającą `workMs`, albo null. */
 export function restBeforeWork(h0: Hos, workMs: number): RestKind | null {
   const h = beginWork(rollWeek(h0))
-  if (!h.noTacho && h.weeklyRestEnd + WEEKLY_DUE - h.at < workMs) return 'weekly'
+  if (h.weeklyRestEnd + WEEKLY_DUE - h.at < workMs) return 'weekly'
   if (dutyEnd(h) - h.at < workMs) return 'daily'
   return null
 }
@@ -338,7 +349,7 @@ export function hosOutlook(h0: Hos): HosOutlook {
         ? {
             forMs: h.restMs,
             dailyLeftMs: h.dayStart === null ? 0 : Math.max(0, dailyRestOf(h) - h.restMs),
-            weeklyLeftMs: Math.max(0, WEEKLY_REST - h.restMs),
+            weeklyLeftMs: Math.max(0, weeklyRestOf(h) - h.restMs),
           }
         : null,
   }

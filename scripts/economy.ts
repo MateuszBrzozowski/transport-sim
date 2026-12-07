@@ -42,7 +42,7 @@ interface Setup {
   market: boolean
 }
 
-const SETUPS: Setup[] = [
+const ALL_SETUPS: Setup[] = [
   { label: 'Bus blaszak, ogłoszenia', catalogId: 'ford-transit', ads: true, market: false },
   { label: 'Bus plandeka, ogłoszenia', catalogId: 'iveco-daily-tarp', ads: true, market: false },
   { label: 'Bus blaszak, ogł. + giełda', catalogId: 'ford-transit', ads: true, market: true },
@@ -51,6 +51,9 @@ const SETUPS: Setup[] = [
   { label: 'Solówka firanka, ogł. + giełda', catalogId: 'man-tgm-tarp', ads: true, market: true },
   { label: 'Zestaw firanka, giełda', catalogId: 'volvo-fh', trailerCatalogId: 'schmitz-varios', ads: false, market: true },
 ]
+
+/** `ECON_SETUPS=bus` liczy tylko warianty, których nazwa zawiera ten tekst (bez wielkości liter). */
+const SETUPS = ALL_SETUPS.filter((s) => !process.env.ECON_SETUPS || s.label.toLowerCase().includes(process.env.ECON_SETUPS.toLowerCase()))
 
 function makeVehicle(catalogId: string, trailerId: string | null): Vehicle {
   const c = catalogVehicle(catalogId)

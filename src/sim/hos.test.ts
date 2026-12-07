@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BREAK, DAILY_REST, H, MIN, NIGHT_REST, REDUCED_REST, WEEKLY_REST, advance, allowance, freshHos, hosOutlook, hosSummary, mondayOf, planDrive, restBeforeWork, withTacho } from './hos'
+import { BREAK, DAILY_REST, H, MIN, NIGHT_REST, REDUCED_REST, VAN_WEEKLY_REST, WEEKLY_REST, advance, allowance, freshHos, hosOutlook, hosSummary, mondayOf, planDrive, restBeforeWork, withTacho } from './hos'
 
 // Środa 2 grudnia 2026, 8:00 czasu lokalnego.
 const WED = new Date(2026, 11, 2, 8).getTime()
@@ -174,13 +174,33 @@ describe('bus bez tachografu', () => {
     expect(planDrive(h, 6.5 * H).rests).toEqual([])
   })
 
-  it('bez odpoczynku tygodniowego i limitu tygodnia: siódmy dzień z rzędu po 13 h', () => {
-    let h = bus(mondayOf(WED))
-    for (let i = 0; i < 7; i++) {
+  it('bez limitu jazdy w tygodniu, ale po 6 dobach wolne 35 h', () => {
+    const start = mondayOf(WED)
+    let h = bus(start)
+    for (let i = 0; i < 6; i++) {
       expect(planDrive(h, 13 * H).rests).toEqual([])
       h = advance(h, 13 * H, 'drive')
       h = advance(h, 11 * H, 'idle')
     }
+    // Siódma doba: termin wolnego minął (144 h od startu), więc najpierw 35 h postoju.
+    expect(allowance(h)).toEqual({ ms: 0, kind: 'weekly' })
+    expect(planDrive(h, 13 * H).rests).toEqual([{ atMs: 0, ms: VAN_WEEKLY_REST, kind: 'weekly' }])
+    expect(restBeforeWork(h, H)).toBe('weekly')
+  })
+
+  it('35 h postoju (np. weekend w bazie) zalicza wolne i liczy termin od nowa', () => {
+    let h = advance(bus(WED), 5 * 24 * H, 'drive')
+    h = advance(h, VAN_WEEKLY_REST, 'idle')
+    expect(h.weeklyRestEnd).toBe(h.at)
+    expect(allowance(h)).toEqual({ ms: 15 * H, kind: 'daily' })
+    expect(hosOutlook(h).resting?.weeklyLeftMs).toBe(0)
+  })
+
+  it('wolne wypada w trakcie dnia: kierowca staje wtedy, gdy mija termin', () => {
+    let h = advance(bus(WED), 140 * H, 'idle')
+    // Postój 140 h zalicza wolne; termin od jego końca. Sztucznie przesuwamy termin: 2 h do końca.
+    h = { ...h, weeklyRestEnd: h.at - 142 * H }
+    expect(allowance(h)).toEqual({ ms: 2 * H, kind: 'weekly' })
   })
 
   it('9 h postoju zawsze zamyka dzień (nie ma limitu skróconych)', () => {

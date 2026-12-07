@@ -55,7 +55,7 @@ interface AdType {
 }
 
 const AD_TYPES: AdType[] = [
-  // Bus (kat. B): do 1 t, do 5 palet.
+  // Bus (kat. B): do 1 t, do 10 palet (ponad 5 tylko bus z plandeką).
   { name: 'Przeprowadzka (kawalerka)', poster: 'Osoba prywatna', segment: 'van', bodies: ['box', 'tarp'], minKg: 300, maxKg: 900, kgPerPallet: null, handlingMin: [45, 60, 90], w: 3 },
   { name: 'Meble ze sklepu', poster: 'Osoba prywatna', segment: 'van', bodies: ['box', 'tarp'], minKg: 100, maxKg: 500, kgPerPallet: null, handlingMin: [20, 30, 45], w: 3 },
   { name: 'Skuter / motocykl', poster: 'Osoba prywatna', segment: 'van', bodies: ['box'], minKg: 100, maxKg: 300, kgPerPallet: null, handlingMin: [15, 20, 30], w: 1 },
@@ -66,6 +66,10 @@ const AD_TYPES: AdType[] = [
   { name: 'Sprzęt na imprezę', poster: 'Firma eventowa', segment: 'van', bodies: ['box', 'tarp'], minKg: 200, maxKg: 800, kgPerPallet: null, handlingMin: [30, 45, 60], w: 1 },
   { name: 'Rośliny w donicach', poster: 'Szkółka roślin', segment: 'van', bodies: ['box'], minKg: 200, maxKg: 900, kgPerPallet: 200, handlingMin: [20, 30, 45], w: 1 },
   { name: 'Części samochodowe', poster: 'Warsztat', segment: 'van', bodies: ['tarp', 'box'], minKg: 100, maxKg: 700, kgPerPallet: 300, handlingMin: [15, 20], w: 1.5 },
+  // Lekkie, a duże: 4–10 palet, więcej niż zmieści blaszak (5 palet), czyli robota dla busa z plandeką.
+  { name: 'Opakowania kartonowe', poster: 'Producent opakowań', segment: 'van', bodies: ['tarp', 'box'], minKg: 400, maxKg: 1000, kgPerPallet: 100, handlingMin: [20, 30], w: 1.5 },
+  { name: 'Styropian i izolacja', poster: 'Hurtownia budowlana', segment: 'van', bodies: ['tarp', 'box'], minKg: 300, maxKg: 800, kgPerPallet: 80, handlingMin: [20, 30], w: 1 },
+  { name: 'Meble na paletach', poster: 'Producent mebli', segment: 'van', bodies: ['tarp', 'box'], minKg: 500, maxKg: 1000, kgPerPallet: 120, handlingMin: [30, 45], w: 1 },
 
   // Solówka (kat. C): 1–8 t (wywrotka do 18 t).
   { name: 'Przeprowadzka (dom)', poster: 'Osoba prywatna', segment: 'rigid', bodies: ['box', 'tarp'], minKg: 1500, maxKg: 4000, kgPerPallet: null, handlingMin: [90, 120, 180], w: 2 },
@@ -124,7 +128,7 @@ export function makeAd(id: string, no: number, publishedAt: number, rand: () => 
   const estKm = Math.max(2, Math.round((haversineM(from, to) / 1000) * ROAD_FACTOR))
 
   const weightKg = Math.round((type.minKg + rand() * (type.maxKg - type.minKg)) / 50) * 50
-  const pallets = type.kgPerPallet ? Math.min(segment === 'van' ? 5 : 18, Math.ceil(weightKg / type.kgPerPallet)) : 0
+  const pallets = type.kgPerPallet ? Math.min(segment === 'van' ? 10 : 18, Math.ceil(weightKg / type.kgPerPallet)) : 0
   const loadS = pick(type.handlingMin, rand) * 60
   const unloadS = pick(type.handlingMin, rand) * 60
 

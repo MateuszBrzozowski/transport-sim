@@ -1240,7 +1240,7 @@ export const useGame = create<GameState>()(
       // v2: sumy dzienne do wykresów, odtworzone z księgi operacji.
       // v3: rozwój firmy (założenie, poziom banku, abonament giełdy). Starsze gry mają giełdę od założenia.
       // v4: kierowcy busów bez tachografu (luźniejszy czas pracy).
-      version: 4,
+      version: 5,
       migrate: (old, version) => {
         let s = old as Partial<GameState>
         if (version < 1) s = { ...s, started: true, scenario: 'test' }
@@ -1259,6 +1259,12 @@ export const useGame = create<GameState>()(
               return v ? { ...d, hos: withTacho(d.hos, hasTacho(v)) } : d
             }),
           }
+        }
+        // Kierowcy busów dostali wolne raz w tygodniu (35 h): termin liczymy od teraz, a nie od zatrudnienia,
+        // żeby po wczytaniu nikt nie musiał od razu stanąć na 35 h.
+        if (version < 5) {
+          const now = s.clock ? gameTime(s.clock, Date.now()) : Date.now()
+          s = { ...s, drivers: (s.drivers ?? []).map((d) => (d.hos.noTacho ? { ...d, hos: { ...d.hos, weeklyRestEnd: Math.max(d.hos.weeklyRestEnd, now) } } : d)) }
         }
         return s as GameState
       },

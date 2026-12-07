@@ -20,12 +20,13 @@ export interface CargoType {
  * (meble na busa i meble na solówkę). Masa w segmencie busowym mieści się w busie.
  */
 export const CARGO_TYPES: CargoType[] = [
-  // Busy: do 1 t, do 4 palet.
+  // Busy: do 1 t, do 10 palet (lekki towar na 6–10 palet tylko dla busa z plandeką).
   { name: 'Paczki kurierskie', segment: 'van', bodies: ['box', 'tarp'], minKg: 100, maxKg: 1000, kgPerPallet: null, w: 3 },
   { name: 'Drobnica paletowa', segment: 'van', bodies: ['tarp', 'box'], minKg: 200, maxKg: 1000, kgPerPallet: 300, w: 3 },
   { name: 'Meble', segment: 'van', bodies: ['box', 'tarp'], minKg: 100, maxKg: 800, kgPerPallet: 200, w: 2 },
   { name: 'Sprzęt AGD', segment: 'van', bodies: ['box', 'tarp'], minKg: 150, maxKg: 1000, kgPerPallet: 250, w: 2 },
   { name: 'Części samochodowe', segment: 'van', bodies: ['tarp', 'box'], minKg: 100, maxKg: 1000, kgPerPallet: 300, w: 2 },
+  { name: 'Lekka drobnica paletowa', segment: 'van', bodies: ['tarp', 'box'], minKg: 400, maxKg: 1000, kgPerPallet: 100, w: 2 },
 
   // Solówki: 1–8 t, do 18 palet (wywrotka do 18 t).
   { name: 'Meble', segment: 'rigid', bodies: ['box', 'tarp'], minKg: 1000, maxKg: 4000, kgPerPallet: 250, w: 2 },

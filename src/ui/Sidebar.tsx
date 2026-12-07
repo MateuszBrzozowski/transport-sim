@@ -22,7 +22,7 @@ import { BasketToggle } from './Basket'
 import { DriverDetails, PhaseRests, VehicleDriver } from './Drivers'
 import { Ownership, PlatePrefixSetting, ShopDetails } from './Shop'
 import { LateBadges, StageBadge, bodiesText, capText, cargoText, trailerCapText, trailerStatus, unitText } from './common'
-import { fmtDateTime, fmtDuration, fmtKm, fmtMoney, fmtRate, fmtTime, fmtWhen, fmtWindow } from './format'
+import { fmtDateTime, fmtDuration, fmtKm, fmtMoney, fmtRate, fmtWhen, fmtWindow } from './format'
 import { cancelPenalty, fuelFor, fuelL100, isFlatPrice, jobFuel, jobLatePenalty } from '../sim/money'
 
 export function Sidebar() {
@@ -442,7 +442,7 @@ function PhaseList({ phases, now, preview }: { phases: Phase[]; now: number; pre
             <span>{p.label}</span>
             <span className="muted">
               {p.kind === 'drive' && `${fmtKm(p.route.distanceM)}, `}
-              {i === current ? `zostało ${fmtDuration((p.endAt - now) / 1000)}` : `${fmtDuration((p.endAt - p.startAt) / 1000)} · do ${fmtTime(p.endAt)}`}
+              {i === current ? `zostało ${fmtDuration((p.endAt - now) / 1000)} · do ${fmtWhen(p.endAt, now)}` : `${fmtDuration((p.endAt - p.startAt) / 1000)} · do ${fmtWhen(p.endAt, now)}`}
               <PhaseRests p={p} />
             </span>
           </li>
@@ -581,7 +581,7 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
               {late?.load && (
                 <p className="error">
                   Nie zdąży na okno załadunku (do {fmtWhen(o!.loadTo, now)}).
-                  {restBeforeLoad(j) && <span className="muted"> Przed załadunkiem: {restBeforeLoad(j)}.</span>}
+                  {restBeforeLoad(j, now) && <span className="muted"> Przed załadunkiem: {restBeforeLoad(j, now)}.</span>}
                 </p>
               )}
               {!late?.load && late?.delivery && <p className="error">Rozładunek po terminie (do {fmtWhen(o!.deliverBy, now)}).</p>}
@@ -594,10 +594,10 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
 }
 
 /** Odpoczynek wstawiony tuż przed załadunkiem (powód spóźnienia), z godzinami. */
-function restBeforeLoad(j: Job): string | null {
+function restBeforeLoad(j: Job, now: number): string | null {
   const i = j.phases.findIndex((p) => p.kind === 'load')
   const p = i > 0 ? j.phases[i - 1] : null
-  return p?.kind === 'rest' ? `${p.label.toLowerCase()} (${fmtTime(p.startAt)}–${fmtTime(p.endAt)})` : null
+  return p?.kind === 'rest' ? `${p.label.toLowerCase()} (${fmtWhen(p.startAt, now)}–${fmtWhen(p.endAt, now)})` : null
 }
 
 function ReturnToBase({ v, now }: { v: Vehicle; now: number }) {

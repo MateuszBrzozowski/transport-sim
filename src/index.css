@@ -373,3 +373,7 @@ details.rules ul { padding-left: 18px; margin: 4px 0; line-height: 1.45; }
 .limit-bar .adding.over { background: var(--b-red); }
 .lease-limit h3 { margin-bottom: 0; }
 .bank-panel .limit-bar { width: 260px; }
+
+/* Przydział: pojazd wolny teraz */
+.row.free-now { border-left: 3px solid var(--b-green); background: color-mix(in srgb, var(--b-green-bg) 55%, transparent); }
+.row.free-now.active { background: var(--accent-soft); }

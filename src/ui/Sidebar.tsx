@@ -254,7 +254,7 @@ function Assign({ order, now }: { order: Order; now: number }) {
         {fits.map(({ v, t, from, estArrival }) => (
           <li key={v.id}>
             <button
-              className={plan?.vehicleId === v.id ? 'row active' : 'row'}
+              className={['row', plan?.vehicleId === v.id ? 'active' : '', v.jobs.length === 0 ? 'free-now' : ''].join(' ')}
               disabled={aToB?.status !== 'ready' || queueBusy.includes(v.id)}
               onClick={() => planVehicle(v.id)}
             >
@@ -263,7 +263,7 @@ function Assign({ order, now }: { order: Order; now: number }) {
                 {t && ` + ${t.name}`} <small>{t ? trailerModel(t).name : vehicleModel(v).name}</small>
               </strong>
               <span>
-                {v.jobs.length === 0 ? 'wolny teraz' : `w kolejce ${v.jobs.length} · wolny od ${fmtWhen(from.at, now)}`},{' '}
+                {v.jobs.length === 0 ? <span className="badge fit-ok">wolny teraz</span> : `w kolejce ${v.jobs.length} · wolny od ${fmtWhen(from.at, now)}, `}
                 {from.atBase ? 'w bazie' : `okolice: ${from.locName}`}
                 {t && t.id !== v.trailerId && ` · po podpięciu ${t.name}`}
               </span>

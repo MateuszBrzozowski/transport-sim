@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { startingFleet } from '../data/fleet'
 import { DEFAULT_BASE } from '../data/places'
-import { planChain } from './chain'
+import { nextStart, planChain, stepFit, stepFrom } from './chain'
 import { freshHos } from './hos'
 import { queueEnd } from './job'
 import { ARRIVE_EARLY_MS } from './queue'
@@ -102,5 +102,28 @@ describe('planChain: wyjazd „tak, żeby zdążyć”', () => {
     const start = { ...queueEnd(v, T0), at: T0 }
     const soon = offer('1', CZESTOCHOWA, LODZ, { loadFrom: T0 + H })
     expect(planChain(v, null, start, [soon], null, true).steps[0].holdMs).toBe(0)
+  })
+})
+
+describe('kurs dla pojazdu na giełdzie', () => {
+  it('start po kursach z koszyka: miejsce i czas końca ostatniego', () => {
+    const v = bus()
+    const start = { ...queueEnd(v, T0), at: T0 }
+    const plan = planChain(v, null, start, [offer('1', LODZ, PIOTRKOW)])
+    const next = nextStart(v, null, start, freshHos(T0), [offer('1', LODZ, PIOTRKOW)])
+    expect(next.after).toBe(1)
+    expect(next.start).toMatchObject({ at: plan.end.at, locName: 'B-1', atBase: false })
+    expect(next.hos).not.toBeNull()
+    expect(nextStart(v, null, start, null, []).start).toBe(start)
+  })
+  it('ocena: zdąży, na styk, nie zdąży, nie przewiezie', () => {
+    const v = bus()
+    const start = { ...queueEnd(v, T0), at: T0 }
+    const from = nextStart(v, null, start, null, [])
+    expect(stepFit(stepFrom(v, null, from, offer('ok', LODZ, PIOTRKOW)))).toBe('ok')
+    const s = stepFrom(v, null, from, offer('x', LODZ, PIOTRKOW))
+    expect(stepFit(stepFrom(v, null, from, offer('t', LODZ, PIOTRKOW, { deliverBy: s.unloadStart + 20 * 60_000 })))).toBe('tight')
+    expect(stepFit(stepFrom(v, null, from, offer('l', LODZ, PIOTRKOW, { loadFrom: T0 - 9 * H, loadTo: T0 - H })))).toBe('late')
+    expect(stepFit(stepFrom(v, null, from, offer('c', LODZ, PIOTRKOW, { bodies: ['tank'] })))).toBe('cannot')
   })
 })

@@ -1,4 +1,4 @@
-import { type Chain, type ChainStep, planChain } from '../sim/chain'
+import { type Chain, type ChainStep, isTight, planChain } from '../sim/chain'
 import { haversineM } from '../sim/geo'
 import { hosAt, queueEnd } from '../sim/job'
 import { isOnMarket, offerById } from '../sim/market'
@@ -44,9 +44,6 @@ export function TownLink({ name, onTown }: { name: string; onTown: (town: string
   )
 }
 
-/** Zapas poniżej tego to „na styk”: szacunek z linii prostej może się mylić o kilkanaście procent. */
-const TIGHT_MS = 45 * 60_000
-const tight = (margin: number) => margin >= 0 && margin < TIGHT_MS
 
 type Row = { id: string; offer: Offer | null; step: ChainStep | null; state: 'market' | 'taken' | 'gone' }
 
@@ -169,7 +166,7 @@ Uwaga: wg szacunku ${plural(lateCount, 'spóźni', 'spóźnią', 'spóźni')} si
             {s.waitMs > 10 * 60_000 && <div className="sub">czeka {fmtDuration(s.waitMs / 1000)}</div>}
             {s.restMs > 0 && <div className="sub">przerwy kierowcy {fmtDuration(s.restMs / 1000)}</div>}
             {s.lateLoad && <div className="sub">po oknie</div>}
-            {tight(s.offer.loadTo - s.loadStart) && (
+            {isTight(s.offer.loadTo - s.loadStart) && (
               <div className="sub tight" title="Szacunek z linii prostej; dokładne trasy mogą wyjść dłuższe">
                 na styk: zapas {fmtDuration((s.offer.loadTo - s.loadStart) / 1000)}
               </div>
@@ -188,7 +185,7 @@ Uwaga: wg szacunku ${plural(lateCount, 'spóźni', 'spóźnią', 'spóźni')} si
           <span className={s.lateDelivery ? 'error' : ''}>
             {fmtWhen(s.unloadStart, now)}
             {s.lateDelivery && <div className="sub">po terminie, kara {fmtMoney(s.penalty)}</div>}
-            {tight(s.offer.deliverBy - s.unloadStart) && (
+            {isTight(s.offer.deliverBy - s.unloadStart) && (
               <div className="sub tight" title="Szacunek z linii prostej; dokładne trasy mogą wyjść dłuższe">
                 na styk: zapas {fmtDuration((s.offer.deliverBy - s.unloadStart) / 1000)}
               </div>

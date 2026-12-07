@@ -9,6 +9,7 @@ import { isFlatPrice } from '../sim/money'
 import { BODY_NAMES, TRAILER_MODELS, VEHICLE_MODELS, trailerModel, vehicleModel } from '../sim/vehicles'
 import type { LngLat, Offer, Order, Reach, Trailer, Vehicle } from '../sim/types'
 import { type DrawerSize, type DrawerTab, unitMakeModel, useGame, useGameNow } from '../store/game'
+import { useMarketFilters } from '../store/market'
 import { DataTable, type Column } from './DataTable'
 import { Filters, LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, trailerCapText, trailerStatus, useMarket } from './common'
 import { BasketTab, BasketToggle, TownLink } from './Basket'
@@ -27,20 +28,16 @@ export function Drawer() {
   const setDrawer = useGame((s) => s.setDrawer)
   const setTab = (t: Tab) => setDrawer(t, size)
   const setSize = (s: Size) => setDrawer(null, s)
-  /** Miejscowość, której załadunków szukamy po przejściu na giełdę z innej zakładki. */
-  const [loadIn, setLoadIn] = useState<string | null>(null)
   const { offers, now } = useMarket()
   const orders = useGame((s) => s.orders)
   const open = orders.filter((o) => o.status === 'accepted' || o.status === 'assigned').length
   const basketCount = useGame((s) => s.basket.length)
 
-  const pick = (t: Tab) => {
-    setDrawer(t)
-    setLoadIn(null)
-  }
+  const pick = (t: Tab) => setDrawer(t)
+  // Z innej zakładki: szukamy załadunków w tej miejscowości (pozostałe filtry zostają).
   const searchLoads = (town: string) => {
     setTab('market')
-    setLoadIn(town)
+    useMarketFilters.getState().setFilters({ text: town, searchIn: 'a', otherText: '' })
   }
 
   return (
@@ -76,7 +73,7 @@ export function Drawer() {
       </div>
       {size !== 'min' && (
         <div className="drawer-body">
-          {tab === 'market' && <MarketTab key={loadIn ?? ''} offers={offers} now={now} loadIn={loadIn} />}
+          {tab === 'market' && <MarketTab offers={offers} now={now} />}
           {tab === 'basket' && <BasketTab now={now} onTown={searchLoads} />}
           {tab === 'orders' && <OrdersTab now={now} onTown={searchLoads} />}
           {tab === 'fleet' && <FleetTab />}
@@ -109,61 +106,22 @@ const SIZE_PRESETS: SizePreset[] = [
 ]
 const presetText = (p: SizePreset) => `${p.label} (${BODY_NAMES[p.body]}, do ${fmtTons(p.maxKg)}${p.pallets ? `, ${p.pallets} pal.` : ''})`
 
-function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; loadIn: string | null }) {
+function MarketTab({ offers, now }: { offers: Offer[]; now: number }) {
   const base = useGame((s) => s.base)
   const vehicles = useGame((s) => s.vehicles)
   const trailers = useGame((s) => s.trailers)
   const selection = useGame((s) => s.selection)
   const select = useGame((s) => s.selectOffer)
-  const [body, setBody] = useState<'' | 'fleet' | Body>('')
-  const [reach, setReach] = useState<'' | Reach>('')
-  const [maxKm, setMaxKm] = useState('')
-  /** Rozładunek (B) najwyżej tyle km od bazy: kursy, po których pojazd kończy blisko domu. */
-  const [maxBKm, setMaxBKm] = useState('')
-  const [distFrom, setDistFrom] = useState<'base' | 'fleet'>('base')
-  const [text, setText] = useState(loadIn ?? '')
-  /** Gdzie szukać wpisanej miejscowości: w załadunku, rozładunku albo w obu. */
-  const [searchIn, setSearchIn] = useState<'ab' | 'a' | 'b'>(loadIn ? 'a' : 'ab')
-  /** Druga miejscowość przy „Załadunek” (dokąd) albo „Rozładunek” (skąd), z promieniem w km ('' = sama nazwa). */
-  const [otherText, setOtherText] = useState('')
-  const [otherKm, setOtherKm] = useState('30')
-  const [minT, setMinT] = useState('')
-  const [maxT, setMaxT] = useState('')
-  const [maxPal, setMaxPal] = useState('')
-  /** Termin załadunku: dzień (od dziś) i godziny; '' = kiedykolwiek. */
-  const [loadDay, setLoadDay] = useState<'' | '0' | '1' | '2'>('')
-  const [loadFromH, setLoadFromH] = useState('')
-  const [loadToH, setLoadToH] = useState('')
-  /** Termin rozładunku: dzień (od dziś) i godziny; '' = kiedykolwiek. */
-  const [unloadDay, setUnloadDay] = useState<'' | '0' | '1' | '2' | '3'>('')
-  const [unloadFromH, setUnloadFromH] = useState('')
-  const [unloadToH, setUnloadToH] = useState('')
+  const filters = useMarketFilters((s) => s.filters)
+  const setF = useMarketFilters((s) => s.setFilters)
+  const clearFilters = useMarketFilters((s) => s.clearFilters)
+  const { body, reach, maxKm, maxBKm, distFrom, text, searchIn, otherText, otherKm, minT, maxT, maxPal } = filters
+  const { loadDay, loadFromH, loadToH, unloadDay, unloadFromH, unloadToH } = filters
 
   const applyPreset = (i: number) => {
     const p = SIZE_PRESETS[i]
     if (!p) return
-    setBody(p.body)
-    setMinT('')
-    setMaxT(String(p.maxKg / 1000))
-    setMaxPal(p.pallets ? String(p.pallets) : '')
-  }
-  const clearFilters = () => {
-    setBody('')
-    setReach('')
-    setMaxKm('')
-    setMaxBKm('')
-    setText('')
-    setSearchIn('ab')
-    setOtherText('')
-    setMinT('')
-    setMaxT('')
-    setMaxPal('')
-    setLoadDay('')
-    setLoadFromH('')
-    setLoadToH('')
-    setUnloadDay('')
-    setUnloadFromH('')
-    setUnloadToH('')
+    setF({ body: p.body, minT: '', maxT: String(p.maxKg / 1000), maxPal: p.pallets ? String(p.pallets) : '' })
   }
   const tons = (v: string) => Number(v.replace(',', '.')) * 1000
 
@@ -228,8 +186,7 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
       title={end === 'b' ? `Szukaj kolejnego załadunku w okolicach: ${name}` : `Pokaż oferty z okolic: ${name}`}
       onClick={(e) => {
         e.stopPropagation()
-        setText(name)
-        if (end === 'b') setSearchIn('a')
+        setF(end === 'b' ? { text: name, searchIn: 'a' } : { text: name })
       }}
     >
       {name}
@@ -322,7 +279,7 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
     <>
       <Filters>
         <div className="search-group" title="Gdzie szukać wpisanej miejscowości">
-          <input type="search" placeholder="Miejscowość…" value={text} onChange={(e) => setText(e.target.value)} />
+          <input type="search" placeholder="Miejscowość…" value={text} onChange={(e) => setF({ text: e.target.value })} />
           {(
             [
               ['ab', 'A lub B'],
@@ -330,7 +287,7 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
               ['b', 'Rozładunek'],
             ] as const
           ).map(([mode, label]) => (
-            <button key={mode} className={searchIn === mode ? 'active' : ''} onClick={() => setSearchIn(mode)}>
+            <button key={mode} className={searchIn === mode ? 'active' : ''} onClick={() => setF({ searchIn: mode })}>
               {label}
             </button>
           ))}
@@ -338,8 +295,8 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
         {searchIn !== 'ab' && (
           <div className="search-group" title={searchIn === 'a' ? 'Dokąd: miejsce rozładunku' : 'Skąd: miejsce załadunku'}>
             <span className="search-label">{searchIn === 'a' ? '→ rozładunek' : '← załadunek'}</span>
-            <input type="search" placeholder="Miejscowość…" value={otherText} onChange={(e) => setOtherText(e.target.value)} />
-            <select value={otherKm} onChange={(e) => setOtherKm(e.target.value)} title="Także miejscowości w promieniu (w linii prostej)">
+            <input type="search" placeholder="Miejscowość…" value={otherText} onChange={(e) => setF({ otherText: e.target.value })} />
+            <select value={otherKm} onChange={(e) => setF({ otherKm: e.target.value })} title="Także miejscowości w promieniu (w linii prostej)">
               <option value="">tylko ta</option>
               <option value="30">+30 km</option>
               <option value="50">+50 km</option>
@@ -347,7 +304,7 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
             </select>
           </div>
         )}
-        <select value={body} onChange={(e) => setBody(e.target.value as typeof body)}>
+        <select value={body} onChange={(e) => setF({ body: e.target.value as typeof body })}>
           <option value="">Każda zabudowa</option>
           <option value="fleet">Pasuje do mojej floty</option>
           {(Object.keys(BODY_NAMES) as Body[]).map((b) => (
@@ -356,7 +313,7 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
             </option>
           ))}
         </select>
-        <select value={reach} onChange={(e) => setReach(e.target.value as typeof reach)}>
+        <select value={reach} onChange={(e) => setF({ reach: e.target.value as typeof reach })}>
           <option value="">Każdy zasięg</option>
           {(Object.keys(REACH_NAMES) as Reach[]).map((r) => (
             <option key={r} value={r}>
@@ -365,26 +322,26 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
           ))}
         </select>
         <label>
-          A do <input type="number" min={0} step={10} value={maxKm} onChange={(e) => setMaxKm(e.target.value)} placeholder="∞" /> km od{' '}
-          <select value={distFrom} onChange={(e) => setDistFrom(e.target.value as typeof distFrom)}>
+          A do <input type="number" min={0} step={10} value={maxKm} onChange={(e) => setF({ maxKm: e.target.value })} placeholder="∞" /> km od{' '}
+          <select value={distFrom} onChange={(e) => setF({ distFrom: e.target.value as typeof distFrom })}>
             <option value="base">bazy</option>
             <option value="fleet">najbliższego pojazdu</option>
           </select>
         </label>
         <label title="Rozładunek blisko bazy: kurs, który ściąga pojazd do domu">
-          B do <input type="number" min={0} step={10} value={maxBKm} onChange={(e) => setMaxBKm(e.target.value)} placeholder="∞" /> km od bazy
+          B do <input type="number" min={0} step={10} value={maxBKm} onChange={(e) => setF({ maxBKm: e.target.value })} placeholder="∞" /> km od bazy
         </label>
         <label>
           masa{' '}
-          <input className="narrow" inputMode="decimal" value={minT} onChange={(e) => setMinT(e.target.value)} placeholder="od" /> –{' '}
-          <input className="narrow" inputMode="decimal" value={maxT} onChange={(e) => setMaxT(e.target.value)} placeholder="do" /> t
+          <input className="narrow" inputMode="decimal" value={minT} onChange={(e) => setF({ minT: e.target.value })} placeholder="od" /> –{' '}
+          <input className="narrow" inputMode="decimal" value={maxT} onChange={(e) => setF({ maxT: e.target.value })} placeholder="do" /> t
         </label>
         <label>
-          palety do <input className="narrow" type="number" min={0} max={33} value={maxPal} onChange={(e) => setMaxPal(e.target.value)} placeholder="∞" />
+          palety do <input className="narrow" type="number" min={0} max={33} value={maxPal} onChange={(e) => setF({ maxPal: e.target.value })} placeholder="∞" />
         </label>
         <label title="Pokazuje oferty, które da się załadować w tym czasie (okno załadunku zachodzi na podany przedział)">
           załadunek{' '}
-          <select value={loadDay} onChange={(e) => setLoadDay(e.target.value as typeof loadDay)}>
+          <select value={loadDay} onChange={(e) => setF({ loadDay: e.target.value as typeof loadDay })}>
             <option value="">kiedykolwiek</option>
             <option value="0">dziś</option>
             <option value="1">jutro</option>
@@ -393,14 +350,14 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
           {loadDay !== '' && (
             <>
               {' '}
-              od <input type="time" value={loadFromH} onChange={(e) => setLoadFromH(e.target.value)} /> do{' '}
-              <input type="time" value={loadToH} onChange={(e) => setLoadToH(e.target.value)} />
+              od <input type="time" value={loadFromH} onChange={(e) => setF({ loadFromH: e.target.value })} /> do{' '}
+              <input type="time" value={loadToH} onChange={(e) => setF({ loadToH: e.target.value })} />
             </>
           )}
         </label>
         <label title="Pokazuje oferty, których termin rozładunku („do …”) wypada w tym czasie">
           rozładunek{' '}
-          <select value={unloadDay} onChange={(e) => setUnloadDay(e.target.value as typeof unloadDay)}>
+          <select value={unloadDay} onChange={(e) => setF({ unloadDay: e.target.value as typeof unloadDay })}>
             <option value="">kiedykolwiek</option>
             <option value="0">dziś</option>
             <option value="1">jutro</option>
@@ -410,8 +367,8 @@ function MarketTab({ offers, now, loadIn }: { offers: Offer[]; now: number; load
           {unloadDay !== '' && (
             <>
               {' '}
-              od <input type="time" value={unloadFromH} onChange={(e) => setUnloadFromH(e.target.value)} /> do{' '}
-              <input type="time" value={unloadToH} onChange={(e) => setUnloadToH(e.target.value)} />
+              od <input type="time" value={unloadFromH} onChange={(e) => setF({ unloadFromH: e.target.value })} /> do{' '}
+              <input type="time" value={unloadToH} onChange={(e) => setF({ unloadToH: e.target.value })} />
             </>
           )}
         </label>

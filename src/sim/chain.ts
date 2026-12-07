@@ -38,8 +38,8 @@ export interface ChainStep {
 
 export interface Chain {
   steps: ChainStep[]
-  /** Gdzie i kiedy pojazd skończy ostatni wykonalny kurs. */
-  end: { at: number; pos: LngLat; place: string }
+  /** Gdzie i kiedy pojazd skończy ostatni wykonalny kurs; `hos`: czas pracy kierowcy w tej chwili. */
+  end: { at: number; pos: LngLat; place: string; hos: Hos | null }
   totals: { price: number; fuel: number; penalty: number; profit: number; emptyKm: number; loadedKm: number; late: number }
 }
 
@@ -147,5 +147,39 @@ export function planChain(
     totals.loadedKm += offer.estKm
     if (step.lateLoad || step.lateDelivery) totals.late++
   }
-  return { steps, end: { at: t, pos, place }, totals }
+  return { steps, end: { at: t, pos, place, hos: h }, totals }
 }
+
+/** Zapas poniżej tego to „na styk”: szacunek z linii prostej może się mylić o kilkanaście procent. */
+export const TIGHT_MS = 45 * 60_000
+export const isTight = (margin: number) => margin >= 0 && margin < TIGHT_MS
+
+/** Czy pojazd zdąży z kursem: `cannot` (nie przewiezie), `late` (po oknie albo terminie), `tight` (na styk), `ok`. */
+export type StepFit = 'ok' | 'tight' | 'late' | 'cannot'
+
+export function stepFit(s: ChainStep): StepFit {
+  if (s.problem) return 'cannot'
+  if (s.lateLoad || s.lateDelivery) return 'late'
+  if (isTight(s.offer.loadTo - s.loadStart) || isTight(s.offer.deliverBy - s.unloadStart)) return 'tight'
+  return 'ok'
+}
+
+/** Punkt startu kolejnego kursu: koniec kolejki pojazdu, a po nim kursy `before` (koszyk). */
+export interface NextStart {
+  start: QueueEnd
+  hos: Hos | null
+  /** Ile kursów z `before` pojazd przewiezie przed nim. */
+  after: number
+}
+
+export function nextStart(v: Vehicle, trailer: Trailer | null, start: QueueEnd, hos: Hos | null, before: Offer[], onTime = false): NextStart {
+  if (!before.length) return { start, hos, after: 0 }
+  const chain = planChain(v, trailer, start, before, hos, onTime)
+  const after = chain.steps.filter((s) => !s.problem).length
+  const end = chain.end
+  return { start: { ...start, at: end.at, pos: end.pos, locName: end.place, atBase: after ? false : start.atBase }, hos: end.hos, after }
+}
+
+/** Szacunek jednego kursu od punktu startu (kolumna „dla pojazdu” na giełdzie). */
+export const stepFrom = (v: Vehicle, trailer: Trailer | null, from: NextStart, offer: Offer, onTime = false): ChainStep =>
+  planChain(v, trailer, from.start, [offer], from.hos, onTime).steps[0]

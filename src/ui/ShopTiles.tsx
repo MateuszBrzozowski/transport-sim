@@ -3,7 +3,7 @@ import { BRAND_DISCLAIMER, CATALOG_TRAILERS, CATALOG_VEHICLES, type CatalogTrail
 import { bankTier, levelFor } from '../sim/company'
 import { DEFAULT_LEASE, leaseTerms } from '../sim/ownership'
 import { TRAILER_MODELS, VEHICLE_MODELS, type VehicleClass } from '../sim/vehicles'
-import { useGame } from '../store/game'
+import { leaseOwed, useGame } from '../store/game'
 import { BankPanel } from './Company'
 import { Filters } from './common'
 import { fmtMoney } from './format'
@@ -47,6 +47,9 @@ export function ShopTiles({ onList }: { onList: () => void }) {
   const selection = useGame((s) => s.selection)
   const select = useGame((s) => s.selectShop)
   const selected = selection?.kind === 'shop' ? selection.id : null
+  const owed = useGame((s) => leaseOwed(s, s.fixedPaidUntil))
+  // Ile limitu leasingu zostanie po zakupie (przy domyślnej wpłacie), żeby od razu było widać, co się zmieści.
+  const limitAfter = (price: number) => bankTier(level).limit - owed - price * (1 - DEFAULT_LEASE.down)
   const leaseOk = (c: Category) => bankTier(level).classes.includes(leaseCls(c))
   const lockText = (c: Category) => `🔒 leasing od poziomu ${levelFor(leaseCls(c))} banku`
 
@@ -160,6 +163,11 @@ export function ShopTiles({ onList }: { onList: () => void }) {
                   {leaseOk(cat) ? (
                     <>
                       leasing <LeaseRate monthly={leaseTerms(c.price, DEFAULT_LEASE, 0).monthly} />
+                      {limitAfter(c.price) >= 0 ? (
+                        <div className="sub">limit po zakupie: zostanie {fmtMoney(Math.round(limitAfter(c.price)))}</div>
+                      ) : (
+                        <div className="sub error">ponad limit leasingu o {fmtMoney(Math.round(-limitAfter(c.price)))}</div>
+                      )}
                     </>
                   ) : (
                     <span className="tile-lock">{lockText(cat)}</span>

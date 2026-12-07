@@ -1,6 +1,7 @@
 import { BANK_TIERS, LEASE_CLASS_NAMES, MARKET_FEE_MONTH, type Requirement, bankRequirements, bankTier, marketRequirements, reqMet } from '../sim/company'
 import { companyOf, leaseOwed, useGame, useGameNow } from '../store/game'
 import { fmtMoney } from './format'
+import { LimitBar } from './Shop'
 
 /** Rozwój firmy: bank (leasing) i dostęp do giełdy, z postępem wymagań (docs/rozwoj.md). */
 
@@ -42,7 +43,11 @@ export function BankPanel() {
           Bank: poziom {level} („{tier.name}”)
         </strong>
         <div className="muted small">
-          Leasing na: {tier.classes.map((c) => LEASE_CLASS_NAMES[c]).join(', ')} · w leasingach do spłaty {fmtMoney(owed)} z limitu {fmtMoney(tier.limit)}
+          Leasing na: {tier.classes.map((c) => LEASE_CLASS_NAMES[c]).join(', ')}
+        </div>
+        <LimitBar owed={owed} limit={tier.limit} />
+        <div className="small">
+          Limit leasingu: w użyciu {fmtMoney(owed)} z {fmtMoney(tier.limit)}, <strong>wolne {fmtMoney(Math.max(0, tier.limit - owed))}</strong>
         </div>
       </div>
       {next && (

@@ -25,7 +25,7 @@ import { BankPanel } from './Company'
 import { ShopTiles } from './ShopTiles'
 import { DataTable, type Column } from './DataTable'
 import { Filters } from './common'
-import { fmtDate, fmtMoney, fmtTons, fmtWhen } from './format'
+import { fmtDate, fmtMoney, fmtTons, fmtWhen, plural } from './format'
 
 type ShopUnit = 'vehicle' | 'trailer'
 
@@ -251,6 +251,7 @@ export function ShopDetails({ unit, id }: { unit: ShopUnit; id: string }) {
               {fmtMoney(leaseTotal(lease))} <span className="muted">(oprocentowanie {pct(LEASE_RATE)} rocznie, szacunek)</span>
             </dd>
           </dl>
+          <LeaseLimit owed={owed} financed={c.price - lease.down} limit={bankTier(level).limit} price={c.price} down={choice.down} />
         </>
       )}
       <div className="actions">
@@ -478,4 +479,50 @@ export function useBankLevel() {
   const bankReached = useGame((s) => s.bankReached)
   const scenario = useGame((s) => s.scenario)
   return companyOf({ daily, foundedAt, balance, bankReached, scenario }, now).level
+}
+
+/**
+ * Limit leasingu w banku przy zakupie: ile już jest w leasingach, ile zajmie ta umowa i ile zostanie.
+ * Pokazuje też, ile jeszcze takich pojazdów zmieści się w limicie, żeby dało się zaplanować pierwsze zakupy.
+ */
+function LeaseLimit({ owed, financed, limit, price, down }: { owed: number; financed: number; limit: number; price: number; down: number }) {
+  const after = limit - owed - financed
+  const more = after > 0 ? Math.floor(after / (price * (1 - down))) : 0
+  return (
+    <div className="lease-limit">
+      <h3>Limit leasingu w banku</h3>
+      <LimitBar owed={owed} adding={financed} limit={limit} />
+      <dl>
+        <dt>W leasingach</dt>
+        <dd>
+          {fmtMoney(owed)} z {fmtMoney(limit)}
+        </dd>
+        <dt>Ta umowa</dt>
+        <dd>{fmtMoney(financed)} <span className="muted">(cena − wpłata własna)</span></dd>
+        <dt>Po zakupie zostanie</dt>
+        <dd className={after < 0 ? 'error' : ''}>
+          <strong>{fmtMoney(after)}</strong>
+          {after >= 0 && (
+            <span className="muted">
+              {' '}
+              ({more ? `starczy jeszcze na ${more === 1 ? 'jeden taki pojazd' : `${more} ${plural(more, 'taki pojazd', 'takie pojazdy', 'takich pojazdów')}`}` : 'na drugi taki już nie starczy'})
+            </span>
+          )}
+        </dd>
+      </dl>
+      <p className="muted small">Limit to kwota do spłaty we wszystkich leasingach naraz. Spłacane raty powoli go zwalniają; wyższy limit daje dopiero kolejny poziom banku.</p>
+    </div>
+  )
+}
+
+/** Pasek limitu: zajęte, dokładane przez nową umowę (albo ponad limit), wolne. */
+export function LimitBar({ owed, adding = 0, limit }: { owed: number; adding?: number; limit: number }) {
+  const pctOf = (x: number) => `${Math.max(0, Math.min(100, (x / limit) * 100))}%`
+  const over = owed + adding > limit
+  return (
+    <div className="limit-bar" title={`${fmtMoney(owed + adding)} z ${fmtMoney(limit)}`}>
+      <div className="used" style={{ width: pctOf(owed) }} />
+      {adding > 0 && <div className={over ? 'adding over' : 'adding'} style={{ width: pctOf(Math.min(adding, limit - owed)) }} />}
+    </div>
+  )
 }

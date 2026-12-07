@@ -365,3 +365,11 @@ details.rules ul { padding-left: 18px; margin: 4px 0; line-height: 1.45; }
 .tiles-big .tile { min-height: 170px; }
 @media (prefers-reduced-motion: reduce) { .tile { transition: none; } .tile:hover { transform: none; } }
 .push-right { margin-left: auto; }
+
+/* Limit leasingu */
+.limit-bar { display: flex; height: 8px; border-radius: 4px; background: var(--chip); overflow: hidden; margin: 6px 0; }
+.limit-bar .used { background: var(--accent); }
+.limit-bar .adding { background: var(--b-amber); }
+.limit-bar .adding.over { background: var(--b-red); }
+.lease-limit h3 { margin-bottom: 0; }
+.bank-panel .limit-bar { width: 260px; }

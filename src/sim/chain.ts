@@ -1,14 +1,34 @@
 import { type Hos, advance, idleUntil, planDrive, restBeforeWork, restLength } from './hos'
 import type { QueueEnd } from './job'
 import { type Fuel, fuelFor, latePenalty } from './money'
-import type { LngLat, Offer, Trailer, Vehicle } from './types'
+import type { LngLat, Offer, Route, Trailer, Vehicle } from './types'
 import { ARRIVE_EARLY_MS } from './queue'
-import { capacityOf, cannotCarry, estDriveMsFor, estRoadM } from './vehicles'
+import { capacityOf, cannotCarry, estDriveMsFor, estRoadM, routeFor } from './vehicles'
 
 /**
  * Szacunkowy plan dnia jednego pojazdu dla listy ofert (koszyk na giełdzie).
  * Bez pytania serwera tras: odległości z linii prostej × współczynnik, km kursu z oferty.
+ * Z `routes` (przycisk „Sprawdź dokładnie”) odcinki, dla których jest trasa, liczą się z niej.
  */
+
+/** Trasa z serwera między punktami (surowa, jak z OSRM), jeśli już ją mamy. */
+export type RouteLookup = (a: LngLat, b: LngLat) => Route | null
+
+/** Klucz odcinka do pamięci tras. */
+export const legKey = (a: LngLat, b: LngLat) => `${a[0]},${a[1]};${b[0]},${b[1]}`
+
+/** Odcinki, które trzeba policzyć dokładnie: dojazdy i kursy w kolejności planu (bez stania w miejscu). */
+export function chainLegs(start: LngLat, chain: Chain): [LngLat, LngLat][] {
+  const legs: [LngLat, LngLat][] = []
+  let pos = start
+  for (const s of chain.steps) {
+    if (s.problem) continue
+    if (s.emptyM >= 500) legs.push([pos, s.offer.from.pos])
+    legs.push([s.offer.from.pos, s.offer.to.pos])
+    pos = s.offer.to.pos
+  }
+  return legs
+}
 
 export interface ChainStep {
   offer: Offer
@@ -34,6 +54,8 @@ export interface ChainStep {
   penalty: number
   /** Stawka − paliwo (z dojazdem) − kara. */
   profit: number
+  /** Oba odcinki (dojazd i kurs) policzone z prawdziwych tras. */
+  exact: boolean
 }
 
 export interface Chain {
@@ -92,7 +114,13 @@ export function planChain(
   offers: Offer[],
   hos: Hos | null = null,
   onTime = false,
+  routes: RouteLookup | null = null,
 ): Chain {
+  const leg = (a: LngLat, b: LngLat, estM: number) => {
+    const r = estM >= 500 ? routes?.(a, b) : null
+    if (r) return { m: r.distanceM, ms: routeFor(v, r).durationS * 1000, exact: true }
+    return { m: estM, ms: estDriveMsFor(v, estM), exact: estM < 500 }
+  }
   const cap = capacityOf(v, trailer)
   const withTrailer = !!trailer
   let t = start.at
@@ -104,16 +132,18 @@ export function planChain(
   let h = hos
   for (const offer of offers) {
     const problem = cannotCarry(cap, offer)
-    const emptyM = estRoadM(pos, offer.from.pos)
-    const toA = approach(h, t, estDriveMsFor(v, emptyM), offer.loadFrom, onTime)
+    const empty = leg(pos, offer.from.pos, estRoadM(pos, offer.from.pos))
+    const loaded = leg(offer.from.pos, offer.to.pos, offer.estKm * 1000)
+    const emptyM = empty.m
+    const toA = approach(h, t, empty.ms, offer.loadFrom, onTime)
     const arriveA = toA.end
     const load = work(toA.h, Math.max(arriveA, offer.loadFrom), offer.loadS * 1000)
     const loadStart = load.start
-    const toB = drive(load.h, loadStart + offer.loadS * 1000, estDriveMsFor(v, offer.estKm * 1000))
+    const toB = drive(load.h, loadStart + offer.loadS * 1000, loaded.ms)
     const unload = work(toB.h, toB.end, offer.unloadS * 1000)
     const unloadStart = unload.start
     const unloadEnd = unloadStart + offer.unloadS * 1000
-    const fuel = fuelFor(v, withTrailer, emptyM + offer.estKm * 1000)
+    const fuel = fuelFor(v, withTrailer, emptyM + loaded.m)
     const penalty = latePenalty(offer.price, offer.deliverBy, unloadStart)
     const step: ChainStep = {
       offer,
@@ -132,6 +162,7 @@ export function planChain(
       fuel,
       penalty,
       profit: offer.price - fuel.cost - penalty,
+      exact: empty.exact && loaded.exact,
     }
     steps.push(step)
     if (problem) continue
@@ -144,7 +175,7 @@ export function planChain(
     totals.penalty += penalty
     totals.profit += step.profit
     totals.emptyKm += emptyM / 1000
-    totals.loadedKm += offer.estKm
+    totals.loadedKm += loaded.m / 1000
     if (step.lateLoad || step.lateDelivery) totals.late++
   }
   return { steps, end: { at: t, pos, place, hos: h }, totals }

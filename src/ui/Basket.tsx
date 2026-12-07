@@ -1,8 +1,10 @@
-import { type Chain, type ChainStep, isTight, planChain } from '../sim/chain'
+import { useState } from 'react'
+import { fetchRoute } from '../routing/osrm'
+import { type Chain, type ChainStep, chainLegs, isTight, legKey, planChain } from '../sim/chain'
 import { haversineM } from '../sim/geo'
 import { hosAt, queueEnd } from '../sim/job'
 import { isOnMarket, offerById } from '../sim/market'
-import type { Offer } from '../sim/types'
+import type { Offer, Route } from '../sim/types'
 import { vehicleModel } from '../sim/vehicles'
 import { useGame } from '../store/game'
 import { DataTable, type Column } from './DataTable'
@@ -61,6 +63,10 @@ export function BasketTab({ now, onTown }: { now: number; onTown: (town: string)
   const onTime = useGame((s) => s.departOnTime)
   const setOnTime = useGame((s) => s.setDepartOnTime)
   const { setBasketVehicle, moveInBasket, sortBasket, clearBasket, takeBasket, queueBasket, toggleBasket, selectOffer, selectOrder } = useGame.getState()
+  /** Trasy z serwera po „Sprawdź dokładnie” (klucz `legKey`); powtórne pytania idą z pamięci `fetchRoute`. */
+  const [routes, setRoutes] = useState<Record<string, Route>>({})
+  const [checking, setChecking] = useState<{ done: number; total: number } | null>(null)
+  const [checkError, setCheckError] = useState<string | null>(null)
 
   const v = vehicles.find((x) => x.id === vehicleId) ?? null
   const offerOf = (id: string): Offer | null => orders.find((o) => o.id === id) ?? offerById(seed, id)
@@ -75,7 +81,31 @@ export function BasketTab({ now, onTown }: { now: number; onTown: (town: string)
     const trailer = trailers.find((t) => t.id === start.trailerId) ?? null
     const driver = drivers.find((d) => d.vehicleId === v.id)
     const hos = driver ? hosAt(driver.hos, v.jobs, start.at) : null
-    chain = planChain(v, trailer, start, live.map((x) => x.offer!), hos, onTime)
+    chain = planChain(v, trailer, start, live.map((x) => x.offer!), hos, onTime, (a, b) => routes[legKey(a, b)] ?? null)
+  }
+  // Odcinki planu bez prawdziwej trasy (po zmianie kolejności albo pojazdu dochodzą nowe).
+  const missing = v && chain ? chainLegs(queueEnd(v, now).pos, chain).filter(([a, b]) => !routes[legKey(a, b)]) : []
+  const exact = !!chain && chain.steps.some((s) => !s.problem) && !missing.length
+  const checkExact = async () => {
+    const legs = missing
+    let done = 0
+    setCheckError(null)
+    setChecking({ done, total: legs.length })
+    try {
+      await Promise.all(
+        legs.map(([a, b]) =>
+          fetchRoute(a, b).then((r) => {
+            done++
+            setRoutes((prev) => ({ ...prev, [legKey(a, b)]: r }))
+            setChecking({ done, total: legs.length })
+          }),
+        ),
+      )
+    } catch (e) {
+      setCheckError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setChecking(null)
+    }
   }
   const stepOf = (id: string) => chain?.steps.find((s) => s.offer.id === id) ?? null
   const rows: Row[] = basket.map((id) => {
@@ -149,7 +179,7 @@ Uwaga: wg szacunku ${plural(lateCount, 'spóźni', 'spóźnią', 'spóźni')} si
     {
       key: 'empty',
       label: 'Pusty dojazd',
-      render: (r) => (r.step && !r.step.problem ? `≈ ${Math.round(r.step.emptyM / 1000)} km` : '–'),
+      render: (r) => (r.step && !r.step.problem ? `${r.step.exact ? '' : '≈ '}${Math.round(r.step.emptyM / 1000)} km` : '–'),
       align: 'right',
     },
     {
@@ -273,6 +303,18 @@ Uwaga: wg szacunku ${plural(lateCount, 'spóźni', 'spóźnią', 'spóźni')} si
         <button onClick={sortBasket} disabled={basket.length < 2}>
           Ułóż wg załadunku
         </button>
+        <button
+          onClick={() => void checkExact()}
+          disabled={!missing.length || !!checking}
+          title={
+            exact
+              ? 'Plan liczony z prawdziwych tras'
+              : `Pyta serwer tras o ${countOf(missing.length, 'odcinek', 'odcinki', 'odcinków')} planu (ok. ${Math.ceil(missing.length * 1.1)} s) i liczy czasy dokładnie, jak przy dodaniu do kolejki`
+          }
+        >
+          {checking ? `Sprawdzam trasy ${checking.done}/${checking.total}…` : exact ? '✓ Dokładne trasy' : 'Sprawdź dokładnie'}
+        </button>
+        {checkError && <span className="error">Serwer tras: {checkError}</span>}
         <button className="ghost" onClick={clearBasket} disabled={!basket.length}>
           Wyczyść
         </button>
@@ -293,7 +335,7 @@ Uwaga: wg szacunku ${plural(lateCount, 'spóźni', 'spóźnią', 'spóźni')} si
           {busy ? 'Dodaję do kolejki…' : `Weź i dodaj do kolejki${v ? ` ${v.name}` : ''} (${queueable.length})`}
         </button>
       </Filters>
-      {v && chain && live.length > 0 && <Summary chain={chain} now={now} start={queueEnd(v, now)} vehicleName={`${v.name}: ${vehicleModel(v).name}`} />}
+      {v && chain && live.length > 0 && <Summary chain={chain} now={now} start={queueEnd(v, now)} vehicleName={`${v.name}: ${vehicleModel(v).name}`} exact={exact} />}
       {!v && basket.length > 0 && <p className="hint pad">Wybierz pojazd, żeby zobaczyć, czy zdąży z tymi kursami.</p>}
       <DataTable
         rows={rows}
@@ -308,7 +350,7 @@ Uwaga: wg szacunku ${plural(lateCount, 'spóźni', 'spóźnią', 'spóźni')} si
   )
 }
 
-function Summary({ chain, now, start, vehicleName }: { chain: Chain; now: number; start: ReturnType<typeof queueEnd>; vehicleName: string }) {
+function Summary({ chain, now, start, vehicleName, exact }: { chain: Chain; now: number; start: ReturnType<typeof queueEnd>; vehicleName: string; exact: boolean }) {
   const base = useGame((s) => s.base)
   const t = chain.totals
   const tile = (label: string, value: string, className = '', title?: string, sub?: string) => (
@@ -346,7 +388,7 @@ function Summary({ chain, now, start, vehicleName }: { chain: Chain; now: number
       {tile('Spóźnione', t.late ? `${t.late}` : 'brak', t.late ? 'money-minus' : '')}
       <div>
         <span>{vehicleName}</span>
-        <span>szacunek z linii prostej, bez kosztów stałych</span>
+        <span>{exact ? 'z prawdziwych tras' : 'szacunek z linii prostej'}, bez kosztów stałych</span>
       </div>
     </div>
   )

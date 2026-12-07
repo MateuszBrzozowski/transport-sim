@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { startingFleet } from '../data/fleet'
 import { DEFAULT_BASE } from '../data/places'
-import { nextStart, planChain, stepFit, stepFrom } from './chain'
+import { chainLegs, legKey, nextStart, planChain, stepFit, stepFrom } from './chain'
 import { freshHos } from './hos'
 import { queueEnd } from './job'
 import { ARRIVE_EARLY_MS } from './queue'
@@ -102,6 +102,31 @@ describe('planChain: wyjazd „tak, żeby zdążyć”', () => {
     const start = { ...queueEnd(v, T0), at: T0 }
     const soon = offer('1', CZESTOCHOWA, LODZ, { loadFrom: T0 + H })
     expect(planChain(v, null, start, [soon], null, true).steps[0].holdMs).toBe(0)
+  })
+})
+
+describe('dokładne trasy', () => {
+  it('odcinki z serwera zastępują szacunek; bez trasy zostaje szacunek', () => {
+    const v = bus()
+    const start = { ...queueEnd(v, T0), at: T0 }
+    const offers = [offer('1', CZESTOCHOWA, PIOTRKOW)]
+    const est = planChain(v, null, start, offers)
+    const legs = chainLegs(start.pos, est)
+    expect(legs).toEqual([
+      [start.pos, CZESTOCHOWA],
+      [CZESTOCHOWA, PIOTRKOW],
+    ])
+    const route = (km: number) => ({ coords: [], cumTime: [], distanceM: km * 1000, durationS: km * 60 })
+    const known = new Map([[legKey(CZESTOCHOWA, PIOTRKOW), route(150)]])
+    const half = planChain(v, null, start, offers, null, false, (a, b) => known.get(legKey(a, b)) ?? null)
+    expect(half.steps[0].exact).toBe(false)
+    expect(half.steps[0].emptyM).toBe(est.steps[0].emptyM)
+    expect(half.totals.loadedKm).toBe(150)
+    known.set(legKey(start.pos, CZESTOCHOWA), route(130))
+    const full = planChain(v, null, start, offers, null, false, (a, b) => known.get(legKey(a, b)) ?? null)
+    expect(full.steps[0].exact).toBe(true)
+    expect(full.steps[0].emptyM).toBe(130_000)
+    expect(full.steps[0].arriveA - T0).toBe(130 * 60_000)
   })
 })
 

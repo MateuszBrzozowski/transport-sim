@@ -22,31 +22,38 @@ import { BODY_NAMES, CLASS_NAMES, TRAILER_MODELS, VEHICLE_MODELS } from '../sim/
 import { bankTier, leaseClass, leaseRefusal, levelFor } from '../sim/company'
 import { cannotSellTrailer, cannotSellVehicle, companyOf, leaseOwed, unitMakeModel, useGame, useGameNow } from '../store/game'
 import { BankPanel } from './Company'
+import { ShopTiles } from './ShopTiles'
 import { DataTable, type Column } from './DataTable'
 import { Filters } from './common'
 import { fmtDate, fmtMoney, fmtTons, fmtWhen } from './format'
 
 type ShopUnit = 'vehicle' | 'trailer'
 
-const LICENSE_FOR_CLASS = { van: 'B', rigid: 'C', tractor: 'C+E' } as const
+export const LICENSE_FOR_CLASS = { van: 'B', rigid: 'C', tractor: 'C+E' } as const
 const pct = (x: number) => `${Math.round(x * 100)}%`
 
-const vehicleCap = (c: CatalogVehicle) => {
+export const vehicleCap = (c: CatalogVehicle) => {
   const m = VEHICLE_MODELS[c.type]
   if (!m.capacity) return 'wozi naczepę'
   return `${BODY_NAMES[m.capacity.body]}, ${fmtTons(m.capacity.capacityKg)}${m.capacity.pallets ? `, ${m.capacity.pallets} pal.` : ''}`
 }
-const trailerCap = (c: CatalogTrailer) => {
+export const trailerCap = (c: CatalogTrailer) => {
   const cap = TRAILER_MODELS[c.type].capacity
   return `${BODY_NAMES[cap.body]}, ${fmtTons(cap.capacityKg)}${cap.pallets ? `, ${cap.pallets} pal.` : ''}`
 }
-const fuelText = (c: CatalogVehicle) => {
+export const fuelText = (c: CatalogVehicle) => {
   const m = VEHICLE_MODELS[c.type]
   return `${(Math.round(m.fuelL100 * c.fuel * 10) / 10).toLocaleString('pl-PL')} l`
 }
 
-/** Sklep w dolnym panelu: katalog pojazdów i naczep. Kliknięcie otwiera formularz zakupu w panelu bocznym. */
+/** Sklep w dolnym panelu: kafelki (kategoria → marka → model) albo cały katalog w tabeli. Zakup w panelu bocznym. */
 export function ShopTab() {
+  const [view, setView] = useState<'tiles' | 'list'>('tiles')
+  return view === 'tiles' ? <ShopTiles onList={() => setView('list')} /> : <ShopList onTiles={() => setView('tiles')} />
+}
+
+/** Katalog pojazdów i naczep w tabeli. Kliknięcie otwiera formularz zakupu w panelu bocznym. */
+function ShopList({ onTiles }: { onTiles: () => void }) {
   const [sub, setSub] = useState<ShopUnit>('vehicle')
   const [type, setType] = useState('')
   const [make, setMake] = useState('')
@@ -118,6 +125,9 @@ export function ShopTab() {
           ))}
         </select>
         <span className="muted small">Ceny netto, nowe. Leasing od: wpłata {pct(DEFAULT_LEASE.down)}, {DEFAULT_LEASE.months} mies.</span>
+        <button className="ghost push-right" onClick={onTiles}>
+          Widok: kafelki
+        </button>
       </Filters>
       <BankPanel />
       {sub === 'vehicle' ? (
@@ -144,7 +154,7 @@ export function ShopTab() {
   )
 }
 
-function PriceCell({ price, est }: { price: number; est?: boolean }) {
+export function PriceCell({ price, est }: { price: number; est?: boolean }) {
   return (
     <span title={est ? 'Szacunek (brak ogłoszenia z ceną nowego egzemplarza)' : 'Z ogłoszeń dealerów (2025–2026)'}>
       {est && '≈ '}
@@ -336,7 +346,7 @@ export function Ownership({ u }: { u: Unit }) {
 }
 
 /** Rata miesięczna i jej równowartość na dobę (raty naliczamy o północy). */
-function LeaseRate({ monthly }: { monthly: number }) {
+export function LeaseRate({ monthly }: { monthly: number }) {
   return (
     <span className="nowrap">
       {fmtMoney(monthly)}/mies.
@@ -460,7 +470,7 @@ export function Deliveries() {
 }
 
 /** Poziom banku firmy teraz (z historii firmy; odświeżany co kilka sekund). */
-function useBankLevel() {
+export function useBankLevel() {
   const now = useGameNow(5000)
   const daily = useGame((s) => s.daily)
   const foundedAt = useGame((s) => s.foundedAt)

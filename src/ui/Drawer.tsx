@@ -29,7 +29,6 @@ export function Drawer() {
   const size = useGame((s) => s.drawerSize)
   const setDrawer = useGame((s) => s.setDrawer)
   const setTab = (t: Tab) => setDrawer(t, size)
-  const setSize = (s: Size) => setDrawer(null, s)
   const { offers, now } = useMarket()
   const ads = useAds()
   const orders = useGame((s) => s.orders)
@@ -39,8 +38,16 @@ export function Drawer() {
 
   /** Ostatnio oglądana tablica ofert: tam szukamy załadunków z innych zakładek. */
   const [lastBoard, setLastBoard] = useState<Board>(marketOpen ? 'market' : 'ads')
+  // Treść zostaje, póki panel się zwija (inaczej znika, zanim skończy się animacja).
+  const [closing, setClosing] = useState(false)
+  const setSize = (s: Size) => {
+    if (s === 'min' && size !== 'min') setClosing(true)
+    setDrawer(null, s)
+  }
   const pick = (t: Tab) => {
-    setDrawer(t)
+    // Sklep nie potrzebuje mapy: otwieramy go na pełny ekran (mapę dalej trochę widać).
+    if (t === 'shop') setDrawer(t, 'max')
+    else setDrawer(t)
     if (t === 'market' || t === 'ads') setLastBoard(t)
   }
   // Z innej zakładki: szukamy załadunków w tej miejscowości (pozostałe filtry zostają).
@@ -50,7 +57,7 @@ export function Drawer() {
   }
 
   return (
-    <section className={`drawer drawer-${size}`}>
+    <section className={`drawer drawer-${size}`} onTransitionEnd={(e) => e.target === e.currentTarget && setClosing(false)}>
       <div className="drawer-bar">
         <div className="tabs">
           <button className={tab === 'ads' ? 'active' : ''} onClick={() => pick('ads')} title="Ogłoszenia z lokalnych portali: osoby prywatne i małe firmy, głównie busy i solówki">
@@ -83,7 +90,7 @@ export function Drawer() {
           ))}
         </div>
       </div>
-      {size !== 'min' && (
+      {(size !== 'min' || closing) && (
         <div className="drawer-body">
           {tab === 'market' && (marketOpen ? <MarketTab key="market" offers={offers} now={now} board="market" /> : <MarketLocked />)}
           {tab === 'ads' && <MarketTab key="ads" offers={ads.offers} now={now} board="ads" />}

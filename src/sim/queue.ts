@@ -1,4 +1,4 @@
-import type { Hos } from './hos'
+import { DAILY_REST, type Hos, REDUCED_REST } from './hos'
 import { type Leg, buildPhases, firstDrive, hosAt, jobDepartsAt, phaseEndPos, queueEnd } from './job'
 import { haversineM } from './geo'
 import type { Job, LngLat, Order, Phase, Route, Vehicle } from './types'
@@ -46,27 +46,28 @@ export function orderPhases(
   if (!onTime) return direct
   const target = o.loadFrom - ARRIVE_EARLY_MS
   const directDrive = firstDrive({ phases: direct })
-  const early = target - directDrive.endAt
   const departAt = (depart: number) =>
     buildPhases(startAt, start, [{ kind: 'wait', label: `Postój przed wyjazdem do: ${o.from.name}`, until: depart, depart: true }, ...legs], hos)
-  if (early <= 0) {
-    // Nie zdąży na pół godziny przed oknem, ale jeśli jazda zaczyna się od odpoczynku kierowcy
-    // (np. wieczorem po długim dniu), to i tak stoi na miejscu: pokazujemy to jako postój i wyjazd po nim.
-    const lead = directDrive.rests?.[0]?.atS === 0 ? directDrive.rests[0].ms : 0
-    if (!lead) return direct
-    const phases = departAt(startAt + lead)
-    return firstDrive({ phases }).endAt <= directDrive.endAt ? phases : direct
+  const arrival = (phases: Phase[]) => firstDrive({ phases }).endAt
+  // 1. Wyjazd tak, żeby być pół godziny przed oknem. Przerwy kierowcy zależą od chwili wyjazdu, więc poprawiamy ją kilka razy.
+  let depart = startAt + (target - directDrive.endAt)
+  for (let i = 0; i < 5 && depart > startAt; i++) {
+    const phases = departAt(depart)
+    const over = arrival(phases) - target
+    if (over <= 0) return phases
+    depart -= over
   }
-  // Przerwy kierowcy zależą od chwili wyjazdu, więc poprawiamy ją kilka razy.
-  let depart = startAt + early
-  let phases = direct
-  for (let i = 0; i < 5; i++) {
-    phases = departAt(depart)
-    const over = firstDrive({ phases }).endAt - target
-    if (over <= 0 || depart <= startAt) return phases
-    depart = Math.max(startAt, depart - over)
+  // 2. Nie wyszło, bo postój przed wyjazdem byłby za krótki na odpoczynek kierowcy (np. powrót wieczorem, załadunek o świcie):
+  // kierowca odpoczywa na miejscu startu i rusza zaraz po odpoczynku, jeśli i tak zdąży na okno (albo nie później niż od razu).
+  const lead = directDrive.rests?.[0]?.atS === 0 ? directDrive.rests[0].ms : 0
+  const rests = [DAILY_REST, REDUCED_REST, lead].filter((ms) => ms > 0).sort((a, b) => b - a)
+  for (const ms of rests) {
+    const phases = departAt(startAt + ms)
+    const drive = firstDrive({ phases })
+    if (drive.rests?.[0]?.atS === 0) continue
+    if (drive.endAt <= Math.max(o.loadFrom, directDrive.endAt)) return phases
   }
-  return phases
+  return direct
 }
 
 /**

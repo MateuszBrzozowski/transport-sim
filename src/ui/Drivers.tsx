@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { activeCandidates, canDrive, LICENSE_FOR, LICENSE_NAMES, NIGHT_AWAY } from '../sim/drivers'
+import { activeCandidates, canDrive, LICENSE_FOR, LICENSE_NAMES, NIGHT_AWAY, licenseText } from '../sim/drivers'
 import { REST_NAMES, hosOutlook, hosSummary } from '../sim/hos'
 import { hosAt, vehicleView } from '../sim/job'
 import type { Driver, Phase, Vehicle } from '../sim/types'
@@ -170,7 +170,7 @@ export function VehicleDriver({ v, now }: { v: Vehicle; now: number }) {
           <button className="link" onClick={() => selectDriver(d.id)}>
             {d.name}
           </button>{' '}
-          <span className="muted">kat. {LICENSE_NAMES[d.license]}</span>
+          <span className="muted">kat. {licenseText(d.license)}</span>
         </p>
       ) : (
         <p className="error">Brak kierowcy: pojazd nie dostanie zleceń (potrzebna kat. {LICENSE_NAMES[need]}).</p>
@@ -187,7 +187,7 @@ export function VehicleDriver({ v, now }: { v: Vehicle; now: number }) {
                 const cur = vehicles.find((y) => y.id === x.vehicleId)
                 return (
                   <option key={x.id} value={x.id}>
-                    {x.name} (kat. {LICENSE_NAMES[x.license]}){cur ? `, teraz ${cur.name}` : ', bez pojazdu'}
+                    {x.name} (kat. {licenseText(x.license)}){cur ? `, teraz ${cur.name}` : ', bez pojazdu'}
                   </option>
                 )
               })}
@@ -219,7 +219,7 @@ export function DriverDetails({ id }: { id: string }) {
     <section className="card">
       <h2>{d.name}</h2>
       <p>
-        Prawo jazdy kat. {LICENSE_NAMES[d.license]} · {fmtMoney(d.wageDay)} / dobę
+        Prawo jazdy kat. {licenseText(d.license)} · {fmtMoney(d.wageDay)} / dobę
         <br />
         <span className="muted">
           Zatrudnienie: {fmtWhen(d.hiredAt, now)}. Poza pensją dieta i nocleg {fmtMoney(NIGHT_AWAY)} za każdą noc poza bazą.
@@ -290,7 +290,7 @@ export function DriversTab() {
 
   const columns: Column<Driver>[] = [
     { key: 'name', label: 'Kierowca', render: (d) => <strong>{d.name}</strong>, sort: (d) => d.name },
-    { key: 'lic', label: 'Kat.', render: (d) => LICENSE_NAMES[d.license], sort: (d) => d.license },
+    { key: 'lic', label: 'Kat.', render: (d) => licenseText(d.license), sort: (d) => d.license },
     { key: 'vehicle', label: 'Pojazd', render: (d) => vehicleOf(d)?.name ?? <span className="muted">–</span>, sort: (d) => vehicleOf(d)?.name ?? '' },
     {
       key: 'status',
@@ -335,9 +335,9 @@ export function DriversTab() {
           {candidates.length === 0 && <li className="hint">Nikt teraz nie szuka pracy. Nowi kandydaci pojawiają się kilka razy na dobę.</li>}
           {candidates.map((c) => (
             <li key={c.id}>
-              <button className="row" onClick={() => confirm(`Zatrudnić: ${c.name} (kat. ${LICENSE_NAMES[c.license]}) za ${fmtMoney(c.wageDay)} / dobę?`) && hire(c.id)}>
+              <button className="row" onClick={() => confirm(`Zatrudnić: ${c.name} (kat. ${licenseText(c.license)}) za ${fmtMoney(c.wageDay)} / dobę?`) && hire(c.id)}>
                 <strong>
-                  {c.name} <small>kat. {LICENSE_NAMES[c.license]}</small>
+                  {c.name} <small>kat. {licenseText(c.license)}</small>
                 </strong>
                 <span>
                   oczekuje {fmtMoney(c.wageDay)} / dobę · czeka na odpowiedź do {fmtWhen(c.until, now)}

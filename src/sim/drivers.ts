@@ -15,6 +15,12 @@ export const LICENSE_FOR: Record<VehicleClass, License> = { van: 'B', rigid: 'C'
 
 const RANK: Record<License, number> = { B: 0, C: 1, CE: 2 }
 
+/**
+ * Wszystkie kategorie kierowcy, np. „B, C, C+E”. W praktyce kat. C wymaga B, a C+E wymaga C,
+ * więc `license` to najwyższa kategoria, a niższe ma się z nią w pakiecie.
+ */
+export const licenseText = (l: License) => (Object.keys(RANK) as License[]).filter((x) => RANK[x] <= RANK[l]).map((x) => LICENSE_NAMES[x]).join(', ')
+
 /** Czy kierowca z prawem jazdy `has` może prowadzić pojazd (wyższa kategoria obejmuje niższe). */
 export const canDrive = (has: License, v: Vehicle) => RANK[has] >= RANK[LICENSE_FOR[vehicleModel(v).cls]]
 

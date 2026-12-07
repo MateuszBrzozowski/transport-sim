@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activeCandidates, canDrive, startingDrivers } from './drivers'
+import { activeCandidates, canDrive, licenseText, startingDrivers } from './drivers'
 import { BREAK, DAILY_REST, H, freshHos } from './hos'
 import { atBaseAt, buildPhases, driveElapsedS, hosAt, vehicleView } from './job'
 import { drivenMeters } from './money'
@@ -105,5 +105,13 @@ describe('kierowcy', () => {
     expect(a.length).toBeGreaterThan(0)
     expect(a.every((c) => c.since <= now && now < c.until)).toBe(true)
     expect(activeCandidates(42, now, new Set([a[0].id])).some((c) => c.id === a[0].id)).toBe(false)
+  })
+})
+
+describe('licenseText', () => {
+  it('wyższa kategoria obejmuje niższe', () => {
+    expect(licenseText('B')).toBe('B')
+    expect(licenseText('C')).toBe('B, C')
+    expect(licenseText('CE')).toBe('B, C, C+E')
   })
 })

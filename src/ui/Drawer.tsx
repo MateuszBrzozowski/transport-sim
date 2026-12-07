@@ -435,6 +435,11 @@ function OrdersTab({ now, onTown }: { now: number; onTown: (town: string) => voi
   const select = useGame((s) => s.selectOrder)
   const vehicleName = (o: Order) => vehicles.find((v) => v.id === o.vehicleId)?.name ?? '–'
   const isOpen = (o: Order) => o.status === 'accepted' || o.status === 'assigned'
+  /** Filtr pojazdu: '' = wszystkie, 'none' = bez pojazdu (przyjęte), inaczej id pojazdu. */
+  const [vehicleFilter, setVehicleFilter] = useState('')
+  const matches = (o: Order) =>
+    vehicleFilter === '' || (vehicleFilter === 'none' ? o.status === 'accepted' : o.vehicleId === vehicleFilter && o.status !== 'cancelled')
+  const openCount = (pred: (o: Order) => boolean) => orders.filter((o) => isOpen(o) && pred(o)).length
 
   const columns: Column<Order>[] = [
     { key: 'no', label: 'Nr', render: (o) => `#${o.no}`, sort: (o) => o.no },
@@ -497,20 +502,47 @@ function OrdersTab({ now, onTown }: { now: number; onTown: (town: string) => voi
   ]
 
   // Otwarte na górze (wg załadunku), potem zamknięte od najnowszych.
+  // Filtr żyje w zakładce: kliknięcie zlecenia w kolejce pojazdu przełącza tu zakładkę, więc filtr startuje od „wszystkie”.
+  const shown = orders.filter(matches)
   const rows = [
-    ...orders.filter(isOpen).sort((a, b) => a.loadFrom - b.loadFrom),
-    ...orders.filter((o) => !isOpen(o)).sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)),
+    ...shown.filter(isOpen).sort((a, b) => a.loadFrom - b.loadFrom),
+    ...shown.filter((o) => !isOpen(o)).sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0)),
   ]
+  const sortedVehicles = [...vehicles].sort((a, b) => a.name.localeCompare(b.name, 'pl', { numeric: true }))
   return (
-    <DataTable
-      rows={rows}
-      columns={columns}
-      rowKey={(o) => o.id}
-      selectedKey={selection?.kind === 'order' ? selection.id : null}
-      onRowClick={(o) => select(o.id)}
-      rowClass={(o) => (isOpen(o) ? '' : 'closed')}
-      empty="Nie masz jeszcze zleceń. Weź coś z giełdy."
-    />
+    <>
+      <Filters>
+        <label>
+          Pojazd{' '}
+          <select value={vehicleFilter} onChange={(e) => setVehicleFilter(e.target.value)}>
+            <option value="">wszystkie</option>
+            <option value="none">bez pojazdu (przyjęte: {openCount((o) => o.status === 'accepted')})</option>
+            {sortedVehicles.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name} {vehicleModel(v).name} (otwarte: {openCount((o) => o.vehicleId === v.id)})
+              </option>
+            ))}
+          </select>
+        </label>
+        {vehicleFilter !== '' && (
+          <button className="ghost" onClick={() => setVehicleFilter('')}>
+            Wyczyść
+          </button>
+        )}
+        <span className="muted small">
+          {rows.length} z {orders.length}
+        </span>
+      </Filters>
+      <DataTable
+        rows={rows}
+        columns={columns}
+        rowKey={(o) => o.id}
+        selectedKey={selection?.kind === 'order' ? selection.id : null}
+        onRowClick={(o) => select(o.id)}
+        rowClass={(o) => (isOpen(o) ? '' : 'closed')}
+        empty={orders.length ? 'Brak zleceń dla tego pojazdu.' : 'Nie masz jeszcze zleceń. Weź coś z giełdy.'}
+      />
+    </>
   )
 }
 

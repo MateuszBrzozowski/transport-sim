@@ -10,7 +10,7 @@ import { type ClockState, gameTime, realtimeClock, withSpeed } from '../sim/cloc
 import { acceptOffer, cancelTerms, findJob, planLateness } from '../sim/contract'
 import { type BankLevel, bankLevel, bankTier, companyStats, leaseClass, leaseRefusal, marketFee, marketRequirements, reqMet } from '../sim/company'
 import { type CandidateMarket, activeCandidates, canDrive, hireCandidate, NIGHT_AWAY, startingDrivers } from '../sim/drivers'
-import type { Hos } from '../sim/hos'
+import { type Hos, withTacho } from '../sim/hos'
 import { atBaseAt, buildPhases, cutQueue, firstDrive, hosAt, isLoaded, jobDepartsAt, jobEndsAt, jobEndsAtBase, phaseEndPos, queueEnd } from '../sim/job'
 import { type LedgerEntry, cancelPenalty, fixedCharges, jobFuel, jobLatePenalty } from '../sim/money'
 import { DELIVERY_MS, type Delivery, type Payment, type Unit, fleetCharges, leasePayoff, nextSideNo, purchase, saleTerms, unitCosts } from '../sim/ownership'
@@ -18,7 +18,7 @@ import { isOnMarket, offerById } from '../sim/market'
 import { type DailyTotals, addDelivered, addToDaily } from '../sim/stats'
 import { approachNeeds, firstMovable, orderPhases, rebuildQueue, stayRoute } from '../sim/queue'
 import type { Driver, GameEvent, Job, LngLat, Offer, Order, Place, Route, Trailer, Vehicle } from '../sim/types'
-import { capacityOf, cannotCarry, coupleTrailer, isIdleTractor, isTrailerFree, routeFor, samePlace, swapTrailer, vehicleModel } from '../sim/vehicles'
+import { capacityOf, cannotCarry, coupleTrailer, isIdleTractor, isTrailerFree, routeFor, samePlace, hasTacho, swapTrailer, vehicleModel } from '../sim/vehicles'
 
 export type Fetch<T> =
   | { status: 'loading' }
@@ -882,7 +882,8 @@ export const useGame = create<GameState>()(
           if (v && prev && driverLocked(prev, vehicles)) return
           set({
             drivers: drivers.map((x) => {
-              if (x.id === d.id) return { ...x, vehicleId }
+              // Zasady czasu pracy idą za pojazdem: bus bez tachografu, ciężarówka z nim.
+              if (x.id === d.id) return { ...x, vehicleId, hos: v ? withTacho(x.hos, hasTacho(v)) : x.hos }
               if (prev && x.id === prev.id) return { ...x, vehicleId: null }
               return x
             }),
@@ -1227,7 +1228,8 @@ export const useGame = create<GameState>()(
       // v1: wybór bazy i scenariusza. Zapisy sprzed tego są już rozpoczętymi grami, więc okna wyboru nie pokazujemy.
       // v2: sumy dzienne do wykresów, odtworzone z księgi operacji.
       // v3: rozwój firmy (założenie, poziom banku, abonament giełdy). Starsze gry mają giełdę od założenia.
-      version: 3,
+      // v4: kierowcy busów bez tachografu (luźniejszy czas pracy).
+      version: 4,
       migrate: (old, version) => {
         let s = old as Partial<GameState>
         if (version < 1) s = { ...s, started: true, scenario: 'test' }
@@ -1236,6 +1238,16 @@ export const useGame = create<GameState>()(
           const since = [...(s.vehicles ?? []), ...(s.trailers ?? [])].map((u) => u.finance.since)
           const foundedAt = Math.min(s.fixedPaidUntil ?? Date.now(), ...since)
           s = { ...s, foundedAt, bankReached: 1, marketSince: foundedAt }
+        }
+        if (version < 4) {
+          const vehicles = s.vehicles ?? []
+          s = {
+            ...s,
+            drivers: (s.drivers ?? []).map((d) => {
+              const v = vehicles.find((x) => x.id === d.vehicleId)
+              return v ? { ...d, hos: withTacho(d.hos, hasTacho(v)) } : d
+            }),
+          }
         }
         return s as GameState
       },

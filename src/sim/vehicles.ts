@@ -78,6 +78,8 @@ export type TrailerModelId = keyof typeof TRAILER_MODELS
 
 export const vehicleModel = (v: Vehicle): VehicleModel => VEHICLE_MODELS[v.model]
 export const trailerModel = (t: Trailer): TrailerModel => TRAILER_MODELS[t.model]
+/** Tachograf (i czas pracy wg 561/2006) mają pojazdy na kat. C; bus do 3,5 t jeździ na luźniejszych zasadach. */
+export const hasTacho = (v: Vehicle) => vehicleModel(v).cls !== 'van'
 
 /** Co zestaw może zabrać; ciągnik bez naczepy nie zabierze nic. */
 export function capacityOf(v: Vehicle, trailer: Trailer | null): Capacity | null {

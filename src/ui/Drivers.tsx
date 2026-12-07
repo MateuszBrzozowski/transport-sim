@@ -33,13 +33,8 @@ export function HosInfo({ d, now }: { d: Driver; now: number }) {
       <div style={{ width: `${Math.min(100, (used / limit) * 100)}%` }} />
     </div>
   )
-  return (
-    <dl>
-      <dt title="Od końca ostatniego odpoczynku dobowego">Jazda w dniu pracy</dt>
-      <dd>
-        {hrs(s.dayDriveMs)} z {hrs(s.dayLimitMs)}
-        {bar(s.dayDriveMs, s.dayLimitMs)}
-      </dd>
+  const dutyDay = (
+    <>
       <dt title="Odpoczynek dobowy musi się zmieścić w 24 h od początku dnia pracy; liczą się jazda, załadunki, rozładunki i krótsze postoje">
         Dzień pracy
       </dt>
@@ -48,11 +43,40 @@ export function HosInfo({ d, now }: { d: Driver; now: number }) {
           'nie zaczął (po odpoczynku dobowym)'
         ) : (
           <>
-            od {fmtWhen(s.dayStart, now)}, odpoczynek dobowy ({hrs(s.dutyRestMs)}) najpóźniej od {fmtWhen(s.dutyEndAt, now)}
+            od {fmtWhen(s.dayStart, now)}, odpoczynek {h.noTacho ? 'nocny' : 'dobowy'} ({hrs(s.dutyRestMs)}) najpóźniej od {fmtWhen(s.dutyEndAt, now)}
             {bar(now - s.dayStart, s.dutyEndAt - s.dayStart)}
           </>
         )}
       </dd>
+    </>
+  )
+  const resting = h.restMs > 0 && (
+    <>
+      <dt>Odpoczywa</dt>
+      <dd>od {hrs(h.restMs)}</dd>
+    </>
+  )
+  if (h.noTacho)
+    return (
+      <dl>
+        <dt>Zasady</dt>
+        <dd title="Bus do 3,5 t w kraju nie ma tachografu">bus bez tachografu: tylko odpoczynek nocny</dd>
+        {dutyDay}
+        <dt>Jazda w dniu pracy</dt>
+        <dd>{hrs(s.dayDriveMs)}</dd>
+        <dt>W tygodniu</dt>
+        <dd>{hrs(s.weekDriveMs)}</dd>
+        {resting}
+      </dl>
+    )
+  return (
+    <dl>
+      <dt title="Od końca ostatniego odpoczynku dobowego">Jazda w dniu pracy</dt>
+      <dd>
+        {hrs(s.dayDriveMs)} z {hrs(s.dayLimitMs)}
+        {bar(s.dayDriveMs, s.dayLimitMs)}
+      </dd>
+      {dutyDay}
       <dt>Bez przerwy</dt>
       <dd>
         {hrs(s.contDriveMs)} z 4 h 30 min
@@ -69,12 +93,7 @@ export function HosInfo({ d, now }: { d: Driver; now: number }) {
       <dd>
         {s.extLeft} × dzień 10 h w tym tygodniu, {s.reducedLeft} × skrócony odpoczynek (9 h)
       </dd>
-      {h.restMs > 0 && (
-        <>
-          <dt>Odpoczywa</dt>
-          <dd>od {hrs(h.restMs)}</dd>
-        </>
-      )}
+      {resting}
     </dl>
   )
 }
@@ -83,8 +102,43 @@ const REST_ACC: Record<keyof typeof REST_NAMES, string> = { break: 'przerwę', d
 
 /** Co dalej z kierowcą, bez znajomości przepisów: kiedy stanie, ile mu zostało, kiedy ma wolne. */
 export function HosOutlookInfo({ d, now }: { d: Driver; now: number }) {
-  const o = hosOutlook(useHos(d, now))
+  const h = useHos(d, now)
+  const o = hosOutlook(h)
   const r = o.resting
+  if (h.noTacho)
+    return (
+      <>
+        <h3>Co dalej</h3>
+        <ul className="outlook">
+          {r && (
+            <li>
+              Stoi od {hrs(r.forMs)}.{' '}
+              {r.dailyLeftMs === 0 ? 'Wyspany: może jechać.' : `Jeszcze ${hrs(r.dailyLeftMs)} postoju i zaliczy odpoczynek nocny.`}
+            </li>
+          )}
+          <li>
+            {o.next.driveMs > 0 ? (
+              <>
+                W tym dniu pracy może jeszcze jechać <strong>{hrs(o.next.driveMs)}</strong>, potem śpi {hrs(o.next.restMs)}.
+              </>
+            ) : (
+              <>
+                Teraz musi się <strong>przespać</strong> ({hrs(o.next.restMs)}), zanim znowu pojedzie.
+              </>
+            )}
+          </li>
+        </ul>
+        <details className="rules">
+          <summary>Zasady w skrócie (bus)</summary>
+          <ul>
+            <li>Bus do 3,5 t w kraju nie ma tachografu: nie obowiązują przerwy co 4,5 h, limity jazdy w dniu i tygodniu ani odpoczynek tygodniowy.</li>
+            <li>Kierowca musi się jednak wyspać: odpoczynek nocny 9 h musi się zmieścić w 24 h od początku dnia pracy, więc dzień pracy trwa najwyżej 15 h.</li>
+            <li>Każdy postój co najmniej 9 h (w bazie, czekanie na okno) liczy się jako odpoczynek nocny.</li>
+            <li>Po przesiadce na ciężarówkę (kat. C) od razu obowiązują pełne zasady z tachografem.</li>
+          </ul>
+        </details>
+      </>
+    )
   return (
     <>
       <h3>Co dalej</h3>
@@ -321,7 +375,7 @@ export function DriversTab() {
       label: 'Jazda dziś',
       render: (d) => {
         const s = hosSummary(hosAt(d.hos, vehicleOf(d)?.jobs ?? [], now))
-        return `${hrs(s.dayDriveMs)} / ${hrs(s.dayLimitMs)}`
+        return d.hos.noTacho ? `${hrs(s.dayDriveMs)} (bus)` : `${hrs(s.dayDriveMs)} / ${hrs(s.dayLimitMs)}`
       },
     },
     {
@@ -329,7 +383,7 @@ export function DriversTab() {
       label: 'W tygodniu',
       render: (d) => {
         const s = hosSummary(hosAt(d.hos, vehicleOf(d)?.jobs ?? [], now))
-        return `${hrs(s.weekDriveMs)} / ${hrs(s.weekLimitMs)}`
+        return d.hos.noTacho ? hrs(s.weekDriveMs) : `${hrs(s.weekDriveMs)} / ${hrs(s.weekLimitMs)}`
       },
     },
     { key: 'wage', label: 'Koszt / dobę', render: (d) => fmtMoney(d.wageDay), sort: (d) => d.wageDay, align: 'right' },

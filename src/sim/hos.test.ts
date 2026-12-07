@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BREAK, DAILY_REST, H, MIN, REDUCED_REST, WEEKLY_REST, advance, allowance, freshHos, hosOutlook, hosSummary, mondayOf, planDrive, restBeforeWork } from './hos'
+import { BREAK, DAILY_REST, H, MIN, NIGHT_REST, REDUCED_REST, WEEKLY_REST, advance, allowance, freshHos, hosOutlook, hosSummary, mondayOf, planDrive, restBeforeWork, withTacho } from './hos'
 
 // Środa 2 grudnia 2026, 8:00 czasu lokalnego.
 const WED = new Date(2026, 11, 2, 8).getTime()
@@ -150,5 +150,46 @@ describe('co dalej (panel kierowcy)', () => {
       h = advance(h, DAILY_REST + 3.5 * H, 'idle')
     }
     expect(hosOutlook(h).weekLeftMs).toBe(0)
+  })
+})
+
+describe('bus bez tachografu', () => {
+  const bus = (at: number) => withTacho(freshHos(at), false)
+
+  it('flaga tylko dla busa, ciężarówka wraca do 561/2006', () => {
+    expect(bus(WED).noTacho).toBe(true)
+    expect('noTacho' in withTacho(bus(WED), true)).toBe(false)
+  })
+
+  it('bez przerw i limitu jazdy: do 15 h, potem nocny 9 h', () => {
+    expect(allowance(bus(WED))).toEqual({ ms: 15 * H, kind: 'daily' })
+    const { rests } = planDrive(bus(WED), 20 * H)
+    expect(rests).toEqual([{ atMs: 15 * H, ms: NIGHT_REST, kind: 'daily' }])
+  })
+
+  it('przez Polskę i z powrotem w jeden dzień (2 × 6,5 h jazdy + rozładunek)', () => {
+    let h = advance(bus(WED), 6.5 * H, 'drive')
+    expect(restBeforeWork(h, H)).toBeNull()
+    h = advance(h, H, 'work')
+    expect(planDrive(h, 6.5 * H).rests).toEqual([])
+  })
+
+  it('bez odpoczynku tygodniowego i limitu tygodnia: siódmy dzień z rzędu po 13 h', () => {
+    let h = bus(mondayOf(WED))
+    for (let i = 0; i < 7; i++) {
+      expect(planDrive(h, 13 * H).rests).toEqual([])
+      h = advance(h, 13 * H, 'drive')
+      h = advance(h, 11 * H, 'idle')
+    }
+  })
+
+  it('9 h postoju zawsze zamyka dzień (nie ma limitu skróconych)', () => {
+    let h = bus(WED)
+    for (let i = 0; i < 5; i++) {
+      h = advance(h, 10 * H, 'drive')
+      h = advance(h, NIGHT_REST, 'idle')
+      expect(h.dayStart).toBeNull()
+    }
+    expect(h.reducedUsed).toBe(0)
   })
 })

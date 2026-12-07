@@ -28,6 +28,12 @@ Gra sama wstawia przerwy i odpoczynki do planu zadania, a terminy i spóźnienia
 - Załadunek i rozładunek to „inna praca”: nie liczą się do jazdy, ale wydłużają dzień pracy.
 - Planowanie jest zachłanne: kierowca jedzie, ile wolno. Gdy dłuższy odpoczynek wypada najwyżej godzinę po przerwie, robi go od razu zamiast przerwy.
 
+**Busy bez tachografu** (07.12). Bus do 3,5 t w transporcie krajowym nie musi mieć tachografu, więc w praktyce nikt nie liczy mu 561/2006. W grze kierowca busa (klasa `van`) ma luźniejsze zasady (`Hos.noTacho`, ustawiane przy przydziale do pojazdu):
+- bez przymusowych przerw co 4,5 h, bez limitu jazdy w dniu i tygodniu, bez odpoczynku tygodniowego;
+- zostaje odpoczynek nocny 9 h, który musi się zmieścić w 24 h od początku dnia pracy (dzień pracy do 15 h); każdy postój od 9 h go zalicza;
+- liczniki liczą się dalej, więc po przesiadce na ciężarówkę (kat. C, tachograf) od razu obowiązują pełne zasady.
+Zastrzeżenie z prawdziwego świata: od 1.07.2026 busy 2,5–3,5 t w transporcie międzynarodowym muszą mieć tachograf i trzymać się 561/2006, a w kraju kierowcę na etacie obowiązuje ustawa o czasie pracy kierowców. Gra jest na razie krajowa, a ustawy w praktyce nikt nie sprawdza bez tachografu.
+
 **Panel kierowcy, „Co dalej”** (07.12, `hosOutlook`). Prostym językiem, dla gracza bez znajomości przepisów:
 - ile może jechać bez postoju i jaki postój potem;
 - ile jazdy zostało w dniu pracy i w tygodniu (licznik tygodnia zeruje się w poniedziałek o 00:00);

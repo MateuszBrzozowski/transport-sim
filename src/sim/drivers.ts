@@ -1,7 +1,7 @@
-import { freshHos } from './hos'
+import { freshHos, withTacho } from './hos'
 import { hashSeed, mulberry32, poisson, weightedPick } from './rng'
 import type { Driver, License, Vehicle } from './types'
-import { type VehicleClass, vehicleModel } from './vehicles'
+import { type VehicleClass, hasTacho, vehicleModel } from './vehicles'
 
 /**
  * Kierowcy: prawo jazdy, pensje, diety i rynek kandydatów (docs/kierowcy.md).
@@ -158,7 +158,7 @@ export function startingDrivers(seed: number, vehicles: Vehicle[], now: number):
       vehicleId: v.id,
       hiredAt: now,
       paidUntil: now,
-      hos: freshHos(now),
+      hos: withTacho(freshHos(now), hasTacho(v)),
     }
   })
 }

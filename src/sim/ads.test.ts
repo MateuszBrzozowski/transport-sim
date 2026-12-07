@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ADS_MAX_LIFE_MS, ADS_SLOT_MS, activeAds, adById, slotAds } from './ads'
+import { townById } from '../data/places'
+import { haversineM } from './geo'
 import { offerById } from './market'
 import { loadTier } from './money'
 
@@ -47,5 +49,27 @@ describe('ogłoszenia', () => {
   it('załadunek w dzień: okno kończy się najpóźniej o 20:00', () => {
     const ok = (o: { loadFrom: number; loadTo: number }) => o.loadTo - o.loadFrom <= 2 * H || o.loadTo <= new Date(o.loadFrom).setHours(20, 0, 0, 0)
     expect(day(14).every(ok)).toBe(true)
+  })
+})
+
+describe('ogłoszenia z okolic bazy i pojazdów', () => {
+  const km = (a: [number, number], b: [number, number]) => haversineM(a, b) / 1000
+  const kutno = townById('kutno').pos
+  it('w okolicach bazy jest dużo ogłoszeń; każde da się odtworzyć z id', () => {
+    const all = activeAds(3, T0, new Set(), { base: 'kutno', vehicles: [] })
+    const near = all.filter((o) => km(o.from.pos, kutno) <= 50)
+    const without = activeAds(3, T0).filter((o) => km(o.from.pos, kutno) <= 50)
+    expect(near.length).toBeGreaterThan(40)
+    expect(near.length).toBeGreaterThan(4 * Math.max(1, without.length))
+    for (const o of near.slice(0, 20)) expect(offerById(3, o.id)).toEqual(o)
+  })
+  it('przy pojeździe: załadunek w okolicy, część kursów w stronę bazy', () => {
+    const all = activeAds(4, T0, new Set(), { base: 'kutno', vehicles: ['gdansk'] }).filter((o) => o.id.startsWith('av'))
+    const gdansk = townById('gdansk').pos
+    expect(all.length).toBeGreaterThan(20)
+    expect(all.every((o) => km(o.from.pos, gdansk) <= 45)).toBe(true)
+    const home = all.filter((o) => km(o.to.pos, kutno) <= 35).length / all.length
+    expect(home).toBeGreaterThan(0.2)
+    for (const o of all.slice(0, 10)) expect(adById(4, o.id)).toEqual(o)
   })
 })

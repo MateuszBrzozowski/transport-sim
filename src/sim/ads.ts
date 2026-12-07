@@ -1,4 +1,4 @@
-import { TOWNS, type Town } from '../data/places'
+import { TOWNS, type Town, townById } from '../data/places'
 import { offerPrice } from './money'
 import { ROAD_FACTOR, ceilHour, intoWorkHours, pick, pickDestination, pointIn, stop } from './offerGen'
 import { hashSeed, mulberry32, poisson, weightedPick } from './rng'
@@ -12,6 +12,12 @@ import { haversineM } from './geo'
  * dają je osoby prywatne i małe firmy. Ogłoszenia wiszą dłużej niż oferty giełdy, mają szersze okna
  * i często dłuższy załadunek (wnoszenie). Jak giełda: wynikają z ziarna i czasu, nie są zapisywane.
  * Id ogłoszenia zaczyna się od „a” (`offerById` w `market.ts` rozpoznaje je po tym).
+ *
+ * Trzy warstwy (portale lokalne pokazują to, co blisko):
+ * - cały kraj (`a{slot}-{i}`): rzadko, po równo;
+ * - okolice bazy (`ab{slot}.{miasto}.{i}`): gęsto, kursy lokalne i regionalne;
+ * - okolice pojazdu (`av{slot}.{miasto}.{baza}.{i}`): tam, gdzie pojazd stoi albo skończy kolejkę; część jedzie w stronę bazy (powroty).
+ * Warstwy lokalne liczy się tylko dla miejscowości „w polu widzenia” (`AdsFocus`), ale każde ogłoszenie da się odtworzyć z samego id.
  */
 
 export const ADS_SLOT_MS = 15 * 60_000
@@ -82,13 +88,32 @@ export const ADS_PRICE_FACTOR = 0.9
 /** Ogłoszenia są bardziej „równo” po kraju niż giełda: mniejsze miejscowości też dają ogłoszenia. */
 const adWeight = (t: Town) => t.pop ** 0.5
 
-export function makeAd(id: string, no: number, publishedAt: number, rand: () => number, towns: Town[] = TOWNS): Offer {
+/** Ogłoszenie z okolic miejscowości (warstwy lokalne): skąd brać A, z jakim zasięgiem i czy B w stronę bazy. */
+interface Near {
+  around: Town
+  reach: [number, number, number]
+  /** Z takim prawdopodobieństwem B leży w okolicach tej miejscowości (powrót do bazy). */
+  homeward?: { town: Town; chance: number }
+}
+
+/** Miejscowości w promieniu `km` od `t` (z nią samą). */
+const nearby = (t: Town, km: number, towns: Town[] = TOWNS) => towns.filter((x) => haversineM(x.pos, t.pos) <= km * 1000)
+const NEAR_KM = 35
+
+export function makeAd(id: string, no: number, publishedAt: number, rand: () => number, towns: Town[] = TOWNS, near: Near | null = null): Offer {
   const segment = rand() < SEGMENT_SHARE.van ? 'van' : 'rigid'
   const types = AD_TYPES.filter((t) => t.segment === segment)
   const type = weightedPick(types, types.map((t) => t.w), rand)
-  let reach = weightedPick<Reach>(['local', 'regional', 'national'], SEGMENT_REACH[segment], rand)
-  const a = weightedPick(towns, towns.map(adWeight), rand)
-  let b = pickDestination(a, reach, towns, rand, adWeight)
+  let reach = weightedPick<Reach>(['local', 'regional', 'national'], near ? near.reach : SEGMENT_REACH[segment], rand)
+  const around = near ? nearby(near.around, NEAR_KM, towns) : towns
+  // W okolicy: sama miejscowość częściej niż sąsiednie.
+  const a = weightedPick(around, around.map((t) => adWeight(t) * (near && t.id === near.around.id ? 3 : 1)), rand)
+  const home = near?.homeward && rand() < near.homeward.chance ? near.homeward.town : null
+  if (home) {
+    const d = haversineM(a.pos, home.pos) / 1000
+    reach = d < 30 ? 'local' : d < 150 ? 'regional' : 'national'
+  }
+  let b = home ? weightedPick(nearby(home, 25, towns), nearby(home, 25, towns).map(adWeight), rand) : pickDestination(a, reach, towns, rand, adWeight)
   if (!b) {
     reach = 'national'
     b = pickDestination(a, reach, towns, rand, adWeight) ?? a
@@ -160,6 +185,54 @@ export function slotAds(seed: number, slot: number, towns: Town[] = TOWNS): Offe
   return ads
 }
 
+/** Okolice bazy: średnio tyle ogłoszeń na odcinek w szczycie (ok. 85 na dobę). */
+const BASE_PEAK_PER_SLOT = 2
+/** Okolice pojazdu: ok. 30 na dobę na miejscowość, 40% z nich w stronę bazy. */
+const VEHICLE_PEAK_PER_SLOT = 0.7
+const HOMEWARD_CHANCE = 0.4
+const BASE_REACH: [number, number, number] = [0.5, 0.45, 0.05]
+const VEHICLE_REACH: [number, number, number] = [0.45, 0.45, 0.1]
+
+/** Miejscowości, z których portal lokalny pokazuje ogłoszenia: baza i miejsca pojazdów. */
+export interface AdsFocus {
+  base: string
+  vehicles: string[]
+}
+
+/** Ogłoszenia z okolic bazy (`vehicleTown` = null) albo pojazdu w miejscowości `vehicleTown`, z odcinka `slot`. */
+export function slotNearAds(seed: number, slot: number, baseTown: string, vehicleTown: string | null): Offer[] {
+  const town = townById(vehicleTown ?? baseTown)
+  // Osobny strumień losowań dla każdej miejscowości (i dla bazy / pojazdu).
+  const salt = [...`${vehicleTown ? 'v' : 'b'}${town.id}`].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7)
+  const rand = mulberry32(hashSeed(seed ^ salt, slot))
+  const start = slot * ADS_SLOT_MS
+  const peak = vehicleTown ? VEHICLE_PEAK_PER_SLOT : BASE_PEAK_PER_SLOT
+  const n = Math.min(16, poisson((adsRate(start) / PEAK_PER_SLOT) * peak, rand))
+  const near: Near = vehicleTown
+    ? { around: town, reach: VEHICLE_REACH, homeward: { town: townById(baseTown), chance: HOMEWARD_CHANCE } }
+    : { around: town, reach: BASE_REACH }
+  const ads: Offer[] = []
+  for (let i = 0; i < n; i++) {
+    const publishedAt = start + Math.floor(rand() * ADS_SLOT_MS)
+    const id = vehicleTown ? `av${slot}.${town.id}.${baseTown}.${i}` : `ab${slot}.${town.id}.${i}`
+    const no = 200_000 + ((slot * 97 + i * 13 + town.id.length * 1009) % 700_000)
+    ads.push(makeAd(id, no, publishedAt, rand, TOWNS, near))
+  }
+  return ads
+}
+
+const nearCache = new Map<string, Offer[]>()
+function cachedNear(seed: number, slot: number, baseTown: string, vehicleTown: string | null): Offer[] {
+  const key = `${seed}:${slot}:${baseTown}:${vehicleTown ?? ''}`
+  let ads = nearCache.get(key)
+  if (!ads) {
+    ads = slotNearAds(seed, slot, baseTown, vehicleTown)
+    nearCache.set(key, ads)
+    if (nearCache.size > 4000) nearCache.delete(nearCache.keys().next().value!)
+  }
+  return ads
+}
+
 const cache = new Map<string, Offer[]>()
 function cachedSlot(seed: number, slot: number): Offer[] {
   const key = `${seed}:${slot}`
@@ -172,19 +245,35 @@ function cachedSlot(seed: number, slot: number): Offer[] {
   return ads
 }
 
-/** Ogłoszenia widoczne w chwili `now`, bez tych, które gracz już wziął. */
-export function activeAds(seed: number, now: number, taken: ReadonlySet<string> = new Set()): Offer[] {
+/** Ogłoszenia widoczne w chwili `now` (cały kraj + okolice z `focus`), bez tych, które gracz już wziął. */
+export function activeAds(seed: number, now: number, taken: ReadonlySet<string> = new Set(), focus: AdsFocus | null = null): Offer[] {
   const first = Math.floor((now - ADS_MAX_LIFE_MS) / ADS_SLOT_MS)
   const last = Math.floor(now / ADS_SLOT_MS)
   const out: Offer[] = []
+  const add = (o: Offer) => o.publishedAt <= now && now < o.expiresAt && !taken.has(o.id) && out.push(o)
+  const vehicleTowns = focus ? [...new Set(focus.vehicles)].filter((t) => t !== focus.base) : []
   for (let s = first; s <= last; s++) {
-    for (const o of cachedSlot(seed, s)) if (o.publishedAt <= now && now < o.expiresAt && !taken.has(o.id)) out.push(o)
+    for (const o of cachedSlot(seed, s)) add(o)
+    if (!focus) continue
+    for (const o of cachedNear(seed, s, focus.base, null)) add(o)
+    for (const t of vehicleTowns) for (const o of cachedNear(seed, s, focus.base, t)) add(o)
   }
   return out
 }
 
-/** Ogłoszenie o danym id („a{slot}-{i}”), także już zdjęte. */
+/** Ogłoszenie o danym id (każda warstwa), także już zdjęte. */
 export function adById(seed: number, id: string): Offer | null {
+  if (id.startsWith('ab') || id.startsWith('av')) {
+    const [slotPart, town, ...rest] = id.slice(2).split('.')
+    const slot = Number(slotPart)
+    if (!Number.isFinite(slot)) return null
+    try {
+      const list = id.startsWith('ab') ? cachedNear(seed, slot, town, null) : cachedNear(seed, slot, rest[0], town)
+      return list.find((o) => o.id === id) ?? null
+    } catch {
+      return null
+    }
+  }
   const slot = Number(id.slice(1).split('-')[0])
   if (!Number.isFinite(slot)) return null
   return cachedSlot(seed, slot).find((o) => o.id === id) ?? null

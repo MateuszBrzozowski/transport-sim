@@ -1,6 +1,8 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef } from 'react'
 import { type Lateness, STAGE_NAMES, type Stage } from '../sim/contract'
+import { nearestTown } from '../data/places'
 import { activeAds } from '../sim/ads'
+import { queueEnd } from '../sim/job'
 import { activeOffers } from '../sim/market'
 import type { Offer, Order, Trailer, Vehicle } from '../sim/types'
 import { BODY_NAMES, type Capacity, VEHICLE_MODELS, capacityOf, cannotCarry, reservedTrailers, trailerModel, vehicleModel } from '../sim/vehicles'
@@ -54,12 +56,23 @@ export function fleetCapacities(vehicles: Vehicle[], trailers: Trailer[]): Capac
 export const fitsFleet = (o: Offer, caps: Capacity[]) => caps.some((c) => cannotCarry(c, o) === null)
 
 /** Oferty na giełdzie teraz (bez wziętych przez gracza). Odświeżane co 2 s. */
-/** Ogłoszenia widoczne teraz (bez wziętych przez gracza). */
+/**
+ * Ogłoszenia widoczne teraz (bez wziętych przez gracza): cały kraj oraz okolice bazy i pojazdów
+ * (gdzie stoją i gdzie skończą kolejkę), jak na lokalnych portalach.
+ */
 export function useAds(): { offers: Offer[]; now: number } {
   const now = useGameNow(2000)
   const seed = useGame((s) => s.seed)
   const orders = useGame((s) => s.orders)
-  const offers = useMemo(() => activeAds(seed, now, new Set(orders.map((o) => o.id))), [seed, now, orders])
+  const base = useGame((s) => s.base)
+  const vehicles = useGame((s) => s.vehicles)
+  const baseTown = nearestTown(base.pos).id
+  const towns = vehicles.flatMap((v) => [nearestTown(v.pos).id, nearestTown(queueEnd(v, now).pos).id])
+  const focusKey = [...new Set(towns)].sort().join(',')
+  const offers = useMemo(
+    () => activeAds(seed, now, new Set(orders.map((o) => o.id)), { base: baseTown, vehicles: focusKey ? focusKey.split(',') : [] }),
+    [seed, now, orders, baseTown, focusKey],
+  )
   return { offers, now }
 }
 

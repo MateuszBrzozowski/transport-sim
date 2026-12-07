@@ -19,7 +19,9 @@ import {
 } from '../sim/ownership'
 import type { Finance } from '../sim/types'
 import { BODY_NAMES, CLASS_NAMES, TRAILER_MODELS, VEHICLE_MODELS } from '../sim/vehicles'
-import { cannotSellTrailer, cannotSellVehicle, unitMakeModel, useGame, useGameNow } from '../store/game'
+import { bankTier, leaseClass, leaseRefusal, levelFor } from '../sim/company'
+import { cannotSellTrailer, cannotSellVehicle, companyOf, leaseOwed, unitMakeModel, useGame, useGameNow } from '../store/game'
+import { BankPanel } from './Company'
 import { DataTable, type Column } from './DataTable'
 import { Filters } from './common'
 import { fmtDate, fmtMoney, fmtTons, fmtWhen } from './format'
@@ -52,6 +54,10 @@ export function ShopTab() {
   const select = useGame((s) => s.selectShop)
   const selected = selection?.kind === 'shop' ? selection.id : null
   const rate = (price: number) => leaseTerms(price, DEFAULT_LEASE, 0).monthly
+  const level = useBankLevel()
+  // Leasing tylko na to, na co bank pozwala na obecnym poziomie.
+  const leaseCell = (cls: 'van' | 'rigid' | 'tractor', price: number) =>
+    bankTier(level).classes.includes(cls) ? <LeaseRate monthly={rate(price)} /> : <span className="muted" title="Bank nie da jeszcze leasingu na ten pojazd">🔒 bank: poziom {levelFor(cls)}</span>
 
   const vehicleCols: Column<CatalogVehicle>[] = [
     { key: 'make', label: 'Marka', render: (c) => <strong>{c.make}</strong>, sort: (c) => c.make },
@@ -62,7 +68,7 @@ export function ShopTab() {
     { key: 'lic', label: 'Prawo jazdy', render: (c) => LICENSE_FOR_CLASS[VEHICLE_MODELS[c.type].cls] },
     { key: 'fuel', label: 'Spalanie /100 km', render: fuelText, sort: (c) => VEHICLE_MODELS[c.type].fuelL100 * c.fuel, align: 'right' },
     { key: 'price', label: 'Cena netto', render: (c) => <PriceCell price={c.price} est={c.est} />, sort: (c) => c.price, align: 'right' },
-    { key: 'rate', label: 'Leasing od', render: (c) => <LeaseRate monthly={rate(c.price)} />, sort: (c) => c.price, align: 'right' },
+    { key: 'rate', label: 'Leasing od', render: (c) => leaseCell(VEHICLE_MODELS[c.type].cls, c.price), sort: (c) => c.price, align: 'right' },
   ]
   const trailerCols: Column<CatalogTrailer>[] = [
     { key: 'make', label: 'Marka', render: (c) => <strong>{c.make}</strong>, sort: (c) => c.make },
@@ -70,7 +76,7 @@ export function ShopTab() {
     { key: 'type', label: 'Typ', render: (c) => TRAILER_MODELS[c.type].name, sort: (c) => c.type },
     { key: 'cap', label: 'Zabudowa i ładowność', render: trailerCap },
     { key: 'price', label: 'Cena netto', render: (c) => <PriceCell price={c.price} est={c.est} />, sort: (c) => c.price, align: 'right' },
-    { key: 'rate', label: 'Leasing od', render: (c) => <LeaseRate monthly={rate(c.price)} />, sort: (c) => c.price, align: 'right' },
+    { key: 'rate', label: 'Leasing od', render: (c) => leaseCell('tractor', c.price), sort: (c) => c.price, align: 'right' },
   ]
   const types = sub === 'vehicle' ? Object.values(VEHICLE_MODELS) : Object.values(TRAILER_MODELS)
   const catalog: (CatalogVehicle | CatalogTrailer)[] = sub === 'vehicle' ? CATALOG_VEHICLES : CATALOG_TRAILERS
@@ -113,6 +119,7 @@ export function ShopTab() {
         </select>
         <span className="muted small">Ceny netto, nowe. Leasing od: wpłata {pct(DEFAULT_LEASE.down)}, {DEFAULT_LEASE.months} mies.</span>
       </Filters>
+      <BankPanel />
       {sub === 'vehicle' ? (
         <DataTable
           rows={shown(CATALOG_VEHICLES)}
@@ -153,12 +160,15 @@ export function ShopDetails({ unit, id }: { unit: ShopUnit; id: string }) {
   const [pay, setPay] = useState<'cash' | 'lease'>('lease')
   const [choice, setChoice] = useState<LeaseChoice>(DEFAULT_LEASE)
   const [error, setError] = useState<string | null>(null)
+  const level = useBankLevel()
+  const owed = useGame((s) => leaseOwed(s, s.fixedPaidUntil))
   const c = unit === 'vehicle' ? CATALOG_VEHICLES.find((x) => x.id === id) : CATALOG_TRAILERS.find((x) => x.id === id)
   if (!c) return null
   const lease = leaseTerms(c.price, choice, 0)
   const upfront = pay === 'cash' ? c.price : lease.down
   const cls = unit === 'vehicle' ? VEHICLE_MODELS[(c as CatalogVehicle).type].cls : null
   const insurance = insuranceDayFor(cls ?? 'trailer', c.price)
+  const refusal = pay === 'lease' ? leaseRefusal(level, leaseClass(unit, cls), owed, c.price - lease.down) : null
 
   return (
     <section className="card">
@@ -236,7 +246,7 @@ export function ShopDetails({ unit, id }: { unit: ShopUnit; id: string }) {
       <div className="actions">
         <button
           className="primary"
-          disabled={upfront > balance}
+          disabled={upfront > balance || !!refusal}
           onClick={() => {
             setError(null)
             try {
@@ -250,6 +260,7 @@ export function ShopDetails({ unit, id }: { unit: ShopUnit; id: string }) {
           {pay === 'lease' && ' (wpłata)'}
         </button>
       </div>
+      {refusal && <p className="error">Bank odmawia leasingu: {refusal}. Postęp w zakładce Sklep (pasek „Bank”).</p>}
       {upfront > balance && <p className="error">Za mało środków (saldo {fmtMoney(balance)}).</p>}
       {error && <p className="error">{error}</p>}
       <p className="muted small">
@@ -446,4 +457,15 @@ export function Deliveries() {
       ))}
     </p>
   )
+}
+
+/** Poziom banku firmy teraz (z historii firmy; odświeżany co kilka sekund). */
+function useBankLevel() {
+  const now = useGameNow(5000)
+  const daily = useGame((s) => s.daily)
+  const foundedAt = useGame((s) => s.foundedAt)
+  const balance = useGame((s) => s.balance)
+  const bankReached = useGame((s) => s.bankReached)
+  const scenario = useGame((s) => s.scenario)
+  return companyOf({ daily, foundedAt, balance, bankReached, scenario }, now).level
 }

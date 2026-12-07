@@ -14,6 +14,7 @@ import { useMarketFilters } from '../store/market'
 import { DataTable, type Column } from './DataTable'
 import { Filters, LateBadges, StageBadge, bodiesText, capText, fitsFleet, fleetCapacities, trailerCapText, trailerStatus, unitText, useMarket } from './common'
 import { BasketTab, BasketToggle, TownLink } from './Basket'
+import { MarketLocked } from './Company'
 import { DriversTab } from './Drivers'
 import { FinanceTab } from './Finance'
 import { Deliveries, ShopTab } from './Shop'
@@ -33,6 +34,7 @@ export function Drawer() {
   const orders = useGame((s) => s.orders)
   const open = orders.filter((o) => o.status === 'accepted' || o.status === 'assigned').length
   const basketCount = useGame((s) => s.basket.length)
+  const marketOpen = useGame((s) => s.marketSince !== null)
 
   const pick = (t: Tab) => setDrawer(t)
   // Z innej zakładki: szukamy załadunków w tej miejscowości (pozostałe filtry zostają).
@@ -46,7 +48,7 @@ export function Drawer() {
       <div className="drawer-bar">
         <div className="tabs">
           <button className={tab === 'market' ? 'active' : ''} onClick={() => pick('market')}>
-            Giełda <span className="count">{offers.length}</span>
+            Giełda <span className="count">{marketOpen ? offers.length : '🔒'}</span>
           </button>
           <button className={tab === 'basket' ? 'active' : ''} onClick={() => pick('basket')} title="Oferty odłożone do planowania dnia pojazdu">
             Koszyk <span className="count">{basketCount}</span>
@@ -74,7 +76,7 @@ export function Drawer() {
       </div>
       {size !== 'min' && (
         <div className="drawer-body">
-          {tab === 'market' && <MarketTab offers={offers} now={now} />}
+          {tab === 'market' && (marketOpen ? <MarketTab offers={offers} now={now} /> : <MarketLocked />)}
           {tab === 'basket' && <BasketTab now={now} onTown={searchLoads} />}
           {tab === 'orders' && <OrdersTab now={now} onTown={searchLoads} />}
           {tab === 'fleet' && <FleetTab />}

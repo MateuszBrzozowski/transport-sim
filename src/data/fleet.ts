@@ -9,18 +9,23 @@ type StartVehicle = [name: string, catalogId: string, trailer: string | null]
 /** Naczepa startowa: numer boczny, model z katalogu. */
 type StartTrailer = [name: string, catalogId: string]
 
-export type ScenarioId = 'test' | 'van'
+export type ScenarioId = 'small' | 'test' | 'van'
 
-/**
- * Scenariusz floty startowej. Na razie dotyczy tylko floty (saldo jest wspólne, `START_BALANCE`);
- * gdy dojdą bank i kredyty, tu jest miejsce na saldo i zobowiązania startowe scenariusza.
- */
+/** Scenariusz startu: flota, gotówka, poziom banku i dostęp do giełdy (docs/rozwoj.md). */
 export interface Scenario {
   id: ScenarioId
   name: string
   description: string
   vehicles: StartVehicle[]
   trailers: StartTrailer[]
+  /** Gotówka na start (zł). */
+  balance: number
+  /** Najniższy poziom banku (testowe scenariusze mają od razu pełny leasing). */
+  bankFloor: 1 | 2 | 3
+  /** Giełda dostępna od startu (abonament od startu). */
+  marketOpen: boolean
+  /** Ilu kandydatów kat. B czeka od startu firmy. */
+  startPool: number
 }
 
 /**
@@ -29,9 +34,21 @@ export interface Scenario {
  */
 export const SCENARIOS: Scenario[] = [
   {
+    id: 'small',
+    name: 'Mała firma od zera',
+    description:
+      'Właściwa gra: bez pojazdów, 60 tys. zł gotówki. Bank da leasing tylko na busy (kat. B), giełda jest zamknięta: na start ogłoszenia. Rozwijasz się zleceniami.',
+    vehicles: [],
+    trailers: [],
+    balance: 60_000,
+    bankFloor: 1,
+    marketOpen: false,
+    startPool: 6,
+  },
+  {
     id: 'test',
-    name: 'Flota testowa',
-    description: 'Każdy typ po jednym, ciągniki dwa, sześć naczep. Do sprawdzania wszystkich mechanik.',
+    name: 'Test: pełna flota',
+    description: 'Do testów: każdy typ po jednym, ciągniki dwa, sześć naczep, 10 mln zł, pełny leasing i giełda. Do sprawdzania wszystkich mechanik.',
     vehicles: [
       ['101', 'ford-transit', null],
       ['102', 'iveco-daily-tarp', null],
@@ -42,6 +59,10 @@ export const SCENARIOS: Scenario[] = [
       ['301', 'volvo-fh', '501'],
       ['302', 'scania-r', '502'],
     ],
+    balance: 10_000_000,
+    bankFloor: 3,
+    marketOpen: true,
+    startPool: 0,
     trailers: [
       ['501', 'schmitz-varios'],
       ['502', 'schmitz-sko'],
@@ -53,14 +74,18 @@ export const SCENARIOS: Scenario[] = [
   },
   {
     id: 'van',
-    name: 'Mała firma z busem',
-    description: 'Jeden bus i jeden kierowca. Początek firmy: resztę floty kupujesz w sklepie.',
+    name: 'Test: mała firma z busem',
+    description: 'Do testów: jeden bus i kierowca, 10 mln zł, pełny leasing i giełda od startu.',
     vehicles: [['101', 'ford-transit', null]],
     trailers: [],
+    balance: 10_000_000,
+    bankFloor: 3,
+    marketOpen: true,
+    startPool: 0,
   },
 ]
 
-export const DEFAULT_SCENARIO: ScenarioId = 'test'
+export const DEFAULT_SCENARIO: ScenarioId = 'small'
 
 export const scenarioById = (id: ScenarioId): Scenario => SCENARIOS.find((s) => s.id === id) ?? SCENARIOS[0]
 
@@ -71,7 +96,7 @@ export function startingFleet(
   base: Place,
   now = 0,
   seed = 1,
-  scenario: ScenarioId = DEFAULT_SCENARIO,
+  scenario: ScenarioId = 'test',
 ): { vehicles: Vehicle[]; trailers: Trailer[] } {
   const sc = scenarioById(scenario)
   const rand = mulberry32(seed ^ 0x9a7e)

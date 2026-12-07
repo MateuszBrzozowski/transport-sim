@@ -108,6 +108,27 @@ describe('kierowcy', () => {
   })
 })
 
+describe('rynek kandydatów a rozwój firmy', () => {
+  it('pula startowa: kandydaci kat. B od założenia firmy, przez 72 h', () => {
+    const market = { level: 1 as const, foundedAt: T0, startPool: 6 }
+    const pool = activeCandidates(42, T0 + H, new Set(), market).filter((c) => c.id.startsWith('s-'))
+    expect(pool).toHaveLength(6)
+    expect(pool.every((c) => c.license === 'B')).toBe(true)
+    expect(activeCandidates(42, T0 + 73 * H, new Set(), market).some((c) => c.id.startsWith('s-'))).toBe(false)
+  })
+  it('mała firma: wśród kandydatów przeważa kat. B', () => {
+    let b = 0
+    let all = 0
+    for (let d = 0; d < 60; d++) {
+      for (const c of activeCandidates(7, T0 + d * 48 * H, new Set(), { level: 1, foundedAt: 0, startPool: 0 })) {
+        all++
+        if (c.license === 'B') b++
+      }
+    }
+    expect(b / all).toBeGreaterThan(0.55)
+  })
+})
+
 describe('licenseText', () => {
   it('wyższa kategoria obejmuje niższe', () => {
     expect(licenseText('B')).toBe('B')

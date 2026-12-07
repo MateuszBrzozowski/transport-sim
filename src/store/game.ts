@@ -2,17 +2,18 @@ import { useEffect, useState } from 'react'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { catalogTrailer, catalogVehicle, makeModel } from '../data/catalog'
-import { DEFAULT_SCENARIO, type ScenarioId, defaultPlatePrefix, startingFleet } from '../data/fleet'
+import { DEFAULT_SCENARIO, type ScenarioId, defaultPlatePrefix, scenarioById, startingFleet } from '../data/fleet'
 import { normalizePlate, normalizePrefix, randomPlate } from '../data/plates'
 import { DEFAULT_BASE, baseIn, nearestTown, townById } from '../data/places'
 import { fetchRoute } from '../routing/osrm'
 import { type ClockState, gameTime, realtimeClock, withSpeed } from '../sim/clock'
 import { acceptOffer, cancelTerms, findJob, planLateness } from '../sim/contract'
-import { activeCandidates, canDrive, hireCandidate, NIGHT_AWAY, startingDrivers } from '../sim/drivers'
+import { type BankLevel, bankLevel, bankTier, companyStats, leaseClass, leaseRefusal, marketFee, marketRequirements, reqMet } from '../sim/company'
+import { type CandidateMarket, activeCandidates, canDrive, hireCandidate, NIGHT_AWAY, startingDrivers } from '../sim/drivers'
 import type { Hos } from '../sim/hos'
 import { atBaseAt, buildPhases, cutQueue, firstDrive, hosAt, isLoaded, jobDepartsAt, jobEndsAt, jobEndsAtBase, phaseEndPos, queueEnd } from '../sim/job'
-import { type LedgerEntry, START_BALANCE, cancelPenalty, fixedCharges, jobFuel, jobLatePenalty } from '../sim/money'
-import { DELIVERY_MS, type Delivery, type Payment, type Unit, fleetCharges, nextSideNo, purchase, saleTerms, unitCosts } from '../sim/ownership'
+import { type LedgerEntry, cancelPenalty, fixedCharges, jobFuel, jobLatePenalty } from '../sim/money'
+import { DELIVERY_MS, type Delivery, type Payment, type Unit, fleetCharges, leasePayoff, nextSideNo, purchase, saleTerms, unitCosts } from '../sim/ownership'
 import { isOnMarket, offerById } from '../sim/market'
 import { type DailyTotals, addDelivered, addToDaily } from '../sim/stats'
 import { approachNeeds, firstMovable, orderPhases, rebuildQueue, stayRoute } from '../sim/queue'
@@ -97,6 +98,12 @@ interface GameState {
   basket: string[]
   /** Pojazd, pod który planujemy koszyk. */
   basketVehicleId: string | null
+  /** Założenie firmy (czas gry): od niego liczy się wiek firmy dla banku i giełdy. */
+  foundedAt: number
+  /** Najwyższy przyznany poziom banku (bank nie odbiera poziomu). */
+  bankReached: BankLevel
+  /** Od kiedy firma ma abonament giełdy (null = giełda zamknięta). */
+  marketSince: number | null
   // Tylko w pamięci (stan interfejsu)
   selection: Selection
   plan: Plan | null
@@ -174,6 +181,8 @@ interface GameState {
   /** Nowa gra w wybranej bazie (id miejscowości) i ze scenariuszem floty. */
   newGame(setup?: GameSetup): void
   setSetupOpen(open: boolean): void
+  /** Wykupuje abonament giełdy (gdy firma spełnia wymagania). */
+  buyMarketAccess(): void
 }
 
 export type DrawerTab = 'market' | 'basket' | 'orders' | 'fleet' | 'shop' | 'finance'
@@ -195,6 +204,32 @@ const routeCache = new Map<string, Route>()
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 const placeName = (pos: LngLat) => nearestTown(pos).name
+
+type CompanySource = Pick<GameState, 'daily' | 'foundedAt' | 'balance' | 'bankReached' | 'scenario'>
+
+/** Statystyki firmy i poziom banku w chwili `now` (z historii; poziom nie spada). */
+export function companyOf(s: CompanySource, now: number) {
+  const stats = companyStats(s.daily, s.foundedAt, now, s.balance)
+  return { stats, level: bankLevel(stats, s.bankReached, scenarioById(s.scenario).bankFloor) }
+}
+
+/** Rynek kierowców firmy: poziom (jakich kandydatów najwięcej) i pula startowa scenariusza. */
+export function candidateMarket(s: CompanySource, now: number): CandidateMarket {
+  return { level: companyOf(s, now).level, foundedAt: s.foundedAt, startPool: scenarioById(s.scenario).startPool }
+}
+
+/** Czy firma spełnia wymagania giełdy (weryfikacja przewoźnika). */
+export const marketReady = (s: CompanySource, now: number) => marketRequirements(companyOf(s, now).stats).every(reqMet)
+
+/** Ile zostało do spłaty we wszystkich leasingach (z pojazdami w dostawie) w chwili `t`. */
+export function leaseOwed(s: Pick<GameState, 'vehicles' | 'trailers' | 'deliveries'>, t: number): number {
+  let owed = 0
+  for (const u of [...s.vehicles, ...s.trailers, ...s.deliveries.map((d) => d.unit)]) {
+    const f = u.finance
+    if (f.lease) owed += leasePayoff(f.price, f.lease, f.since, t)
+  }
+  return Math.round(owed)
+}
 
 export const nowInGame = (): number => gameTime(useGame.getState().clock, Date.now())
 
@@ -261,7 +296,7 @@ function initialState(now: number, setup?: GameSetup) {
     hiredCandidates: [] as string[],
     orders: [] as Order[],
     events: [] as GameEvent[],
-    balance: START_BALANCE,
+    balance: scenarioById(scenario).balance,
     ledger: [] as LedgerEntry[],
     daily: {} as DailyTotals,
     fixedPaidUntil: now,
@@ -273,6 +308,9 @@ function initialState(now: number, setup?: GameSetup) {
     departOnTime: true,
     basket: [] as string[],
     basketVehicleId: null as string | null,
+    foundedAt: now,
+    bankReached: scenarioById(scenario).bankFloor as BankLevel,
+    marketSince: scenarioById(scenario).marketOpen ? now : (null as number | null),
     selection: null as Selection,
     plan: null as Plan | null,
     notices: [] as Notice[],
@@ -469,6 +507,8 @@ export const useGame = create<GameState>()(
         const now = nowInGame()
         const offer = offerById(seed, id)
         if (!offer || !isOnMarket(offer, now) || orders.some((o) => o.id === id)) return false
+        // Giełda bez abonamentu jest zamknięta (ogłoszenia są dostępne zawsze).
+        if (!offer.source && get().marketSince === null) return false
         set({ orders: [...get().orders, acceptOffer(offer, now)] })
         log({ at: now, text: `Przyjęto zlecenie #${offer.no}: ${offer.from.name} → ${offer.to.name}, ${offer.cargo}` })
         return true
@@ -811,7 +851,7 @@ export const useGame = create<GameState>()(
         hireDriver: (candidateId) => {
           const { seed, hiredCandidates } = get()
           const now = nowInGame()
-          const c = activeCandidates(seed, now, new Set(hiredCandidates)).find((x) => x.id === candidateId)
+          const c = activeCandidates(seed, now, new Set(hiredCandidates), candidateMarket(get(), now)).find((x) => x.id === candidateId)
           if (!c) return
           set({
             drivers: [...get().drivers, hireCandidate(c, now)],
@@ -863,6 +903,11 @@ export const useGame = create<GameState>()(
           const now = nowInGame()
           const { finance, upfront } = purchase(c.price, payment, now)
           if (upfront > balance) throw new Error(`Za mało środków: potrzeba ${upfront} zł`)
+          if (finance.lease) {
+            const leaseCls = leaseClass(unit, unit === 'vehicle' ? vehicleModel({ model: catalogVehicle(catalogId).type } as Vehicle).cls : null)
+            const why = leaseRefusal(companyOf(get(), now).level, leaseCls, leaseOwed(get(), now), c.price - finance.lease.down)
+            if (why) throw new Error(`Bank odmówił leasingu: ${why}`)
+          }
           const all = [...fleetUnits(vehicles, trailers), ...deliveries]
           const cls = unit === 'vehicle' ? vehicleModel({ model: catalogVehicle(catalogId).type } as Vehicle).cls : 'trailer'
           const id = `${unit === 'vehicle' ? 'v' : 't'}-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`
@@ -1063,6 +1108,12 @@ export const useGame = create<GameState>()(
             if (c.insurance) entries.push({ at: c.at, amount: -c.insurance, kind: 'fixed', text: 'Ubezpieczenie floty (OC, AC)' })
             if (c.lease) entries.push({ at: c.at, amount: -c.lease, kind: 'lease', text: 'Raty leasingowe floty' })
           }
+          let feeFrom = get().fixedPaidUntil
+          for (const c of fixed.charges) {
+            const fee = Math.round(marketFee(get().marketSince, feeFrom, c.at))
+            if (fee) entries.push({ at: c.at, amount: -fee, kind: 'fixed', text: 'Abonament giełdy' })
+            feeFrom = c.at
+          }
 
           // Koniec leasingu: wykup (po naliczeniu rat do końca umowy), pojazd staje się własny.
           const endLease = <T extends Vehicle | Trailer>(u: T): T => {
@@ -1118,10 +1169,25 @@ export const useGame = create<GameState>()(
             nextOrders = nextOrders.filter((o) => !drop.has(o.id))
           }
           const money = booked(entries)
+          // Bank: nowy poziom, gdy historia firmy spełnia wymagania (sprawdzamy po rozliczeniu).
           // Z mapy zakończonych, nie z `nextOrders`: te są już przycięte do ostatnich zamkniętych.
-          const delivered = orders.flatMap((o) => (finished.get(o.id)?.status === 'done' ? [{ ...o, ...finished.get(o.id) }] : []))
+          const daily = addDelivered(money.daily, orders.flatMap((o) => (finished.get(o.id)?.status === 'done' ? [{ ...o, ...finished.get(o.id) }] : [])))
+          const { level } = companyOf({ ...get(), daily, balance: money.balance }, now)
+          const bankReached = Math.max(level, get().bankReached) as BankLevel
+          if (bankReached > get().bankReached) {
+            const t = bankTier(bankReached)
+            const text = `Bank: poziom ${bankReached} („${t.name}”), leasing do ${Math.round(t.limit / 1000)} tys. zł`
+            added.push({ at: now, important: true, text })
+            notices.push(notify(text, 'ok', null))
+          }
+          if (get().marketSince === null && marketReady({ ...get(), daily, balance: money.balance }, now) && !marketReady(get(), now)) {
+            const text = 'Giełda: firma spełnia wymagania, możesz wykupić abonament (zakładka Giełda)'
+            added.push({ at: now, important: true, text })
+            notices.push(notify(text, 'ok', null))
+          }
           set({
-            daily: addDelivered(money.daily, delivered),
+            daily,
+            bankReached,
             vehicles: fleetVehicles,
             trailers,
             deliveries,
@@ -1144,6 +1210,13 @@ export const useGame = create<GameState>()(
         },
 
         setSetupOpen: (open) => set({ setupOpen: open }),
+
+        buyMarketAccess: () => {
+          const now = nowInGame()
+          if (get().marketSince !== null || !marketReady(get(), now)) return
+          set({ marketSince: now })
+          log({ at: now, text: 'Wykupiono abonament giełdy' })
+        },
       }
     },
     {
@@ -1151,11 +1224,17 @@ export const useGame = create<GameState>()(
       name: 'transport-save-v7',
       // v1: wybór bazy i scenariusza. Zapisy sprzed tego są już rozpoczętymi grami, więc okna wyboru nie pokazujemy.
       // v2: sumy dzienne do wykresów, odtworzone z księgi operacji.
-      version: 2,
+      // v3: rozwój firmy (założenie, poziom banku, abonament giełdy). Starsze gry mają giełdę od założenia.
+      version: 3,
       migrate: (old, version) => {
         let s = old as Partial<GameState>
-        if (version < 1) s = { ...s, started: true, scenario: DEFAULT_SCENARIO }
+        if (version < 1) s = { ...s, started: true, scenario: 'test' }
         if (version < 2) s = { ...s, daily: addDelivered(addToDaily({}, s.ledger ?? []), (s.orders ?? []).filter((o) => o.status === 'done')) }
+        if (version < 3) {
+          const since = [...(s.vehicles ?? []), ...(s.trailers ?? [])].map((u) => u.finance.since)
+          const foundedAt = Math.min(s.fixedPaidUntil ?? Date.now(), ...since)
+          s = { ...s, foundedAt, bankReached: 1, marketSince: foundedAt }
+        }
         return s as GameState
       },
       partialize: (s) => ({
@@ -1179,6 +1258,9 @@ export const useGame = create<GameState>()(
         departOnTime: s.departOnTime,
         basket: s.basket,
         basketVehicleId: s.basketVehicleId,
+        foundedAt: s.foundedAt,
+        bankReached: s.bankReached,
+        marketSince: s.marketSince,
       }),
     },
   ),

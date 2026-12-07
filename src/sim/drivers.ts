@@ -62,11 +62,30 @@ export const CANDIDATE_SLOT_MS = 6 * 3_600_000
 export const CANDIDATE_LIFE_MS = 48 * 3_600_000
 /** Średnio tylu nowych kandydatów na odcinek (ok. 3 na dobę, więc naraz kilku): kierowców na rynku brakuje. */
 const CANDIDATES_PER_SLOT = 0.75
-const LICENSE_SHARE: [License, number][] = [
-  ['B', 3],
-  ['C', 3],
-  ['CE', 4],
-]
+/**
+ * Udział kategorii wśród kandydatów wg poziomu firmy (banku): mała firma z busami ma na ogłoszenie
+ * odpowiedzi głównie od kierowców kat. B, większa przyciąga zawodowych kierowców C i C+E.
+ */
+const LICENSE_SHARE: Record<1 | 2 | 3, [License, number][]> = {
+  1: [
+    ['B', 7],
+    ['C', 2],
+    ['CE', 1],
+  ],
+  2: [
+    ['B', 4],
+    ['C', 4],
+    ['CE', 2],
+  ],
+  3: [
+    ['B', 3],
+    ['C', 3],
+    ['CE', 4],
+  ],
+}
+
+/** Kandydaci kat. B od pierwszej chwili nowej firmy (żeby było z kogo wybrać na start), ważni tyle godzin. */
+export const START_POOL_LIFE_MS = 72 * 3_600_000
 
 export interface Candidate {
   id: string
@@ -77,14 +96,14 @@ export interface Candidate {
   until: number
 }
 
-function slotCandidates(seed: number, slot: number): Candidate[] {
+function slotCandidates(seed: number, slot: number, level: 1 | 2 | 3): Candidate[] {
   const rand = mulberry32(hashSeed(seed ^ 0x5eed, slot))
   const n = poisson(CANDIDATES_PER_SLOT, rand)
   const since = slot * CANDIDATE_SLOT_MS + Math.floor(rand() * CANDIDATE_SLOT_MS)
   return Array.from({ length: n }, (_, i) => {
     const license = weightedPick(
-      LICENSE_SHARE.map(([l]) => l),
-      LICENSE_SHARE.map(([, w]) => w),
+      LICENSE_SHARE[level].map(([l]) => l),
+      LICENSE_SHARE[level].map(([, w]) => w),
       rand,
     )
     // Oczekiwania płacowe ±15% wokół średniej dla kategorii.
@@ -94,14 +113,31 @@ function slotCandidates(seed: number, slot: number): Candidate[] {
   })
 }
 
+/** Pula startowa: `n` kandydatów kat. B od chwili założenia firmy. */
+export function startPool(seed: number, foundedAt: number, n: number): Candidate[] {
+  const rand = mulberry32(hashSeed(seed ^ 0x57a7, 0))
+  return Array.from({ length: n }, (_, i) => {
+    const wageDay = Math.round((WAGE_DAY.B * (0.85 + rand() * 0.3)) / 5) * 5
+    return { id: `s-${i}`, name: randomName(rand), license: 'B', wageDay, since: foundedAt, until: foundedAt + START_POOL_LIFE_MS }
+  })
+}
+
+export interface CandidateMarket {
+  /** Poziom firmy (banku): od niego zależy, jakich kierowców jest najwięcej. */
+  level: 1 | 2 | 3
+  foundedAt: number
+  /** Ilu kandydatów kat. B czeka od startu firmy (0 = bez puli). */
+  startPool: number
+}
+
 /** Kandydaci do zatrudnienia w chwili `now` (bez tych, których już zatrudniono albo odrzucono: `taken`). */
-export function activeCandidates(seed: number, now: number, taken: ReadonlySet<string>): Candidate[] {
+export function activeCandidates(seed: number, now: number, taken: ReadonlySet<string>, market: CandidateMarket = { level: 3, foundedAt: 0, startPool: 0 }): Candidate[] {
   const last = Math.floor(now / CANDIDATE_SLOT_MS)
   const first = Math.floor((now - CANDIDATE_LIFE_MS) / CANDIDATE_SLOT_MS)
   const list: Candidate[] = []
-  for (let s = first; s <= last; s++) {
-    for (const c of slotCandidates(seed, s)) if (c.since <= now && now < c.until && !taken.has(c.id)) list.push(c)
-  }
+  const add = (c: Candidate) => c.since <= now && now < c.until && !taken.has(c.id) && list.push(c)
+  for (let s = first; s <= last; s++) for (const c of slotCandidates(seed, s, market.level)) add(c)
+  if (market.startPool) for (const c of startPool(seed, market.foundedAt, market.startPool)) add(c)
   return list.sort((a, b) => b.since - a.since)
 }
 

@@ -174,6 +174,10 @@ export interface Offer {
   publishedAt: number
   /** Po tym czasie oferta znika z giełdy. */
   expiresAt: number
+  /** Skąd oferta: brak = giełda, `ads` = ogłoszenia (lokalne portale). */
+  source?: 'ads'
+  /** Kto daje ogłoszenie (tylko ogłoszenia), np. „Osoba prywatna”. */
+  poster?: string
 }
 
 /**

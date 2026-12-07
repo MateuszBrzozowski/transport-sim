@@ -4,7 +4,7 @@ import { REST_NAMES, hosOutlook, hosSummary } from '../sim/hos'
 import { hosAt, vehicleView } from '../sim/job'
 import type { Driver, Phase, Vehicle } from '../sim/types'
 import { vehicleModel } from '../sim/vehicles'
-import { driverLocked, useGame, useGameNow } from '../store/game'
+import { candidateMarket, driverLocked, useGame, useGameNow } from '../store/game'
 import { type Column, DataTable } from './DataTable'
 import { fmtDuration, fmtMoney, fmtWhen } from './format'
 
@@ -285,7 +285,12 @@ export function DriversTab() {
   const select = useGame((s) => s.selectDriver)
   const hire = useGame((s) => s.hireDriver)
   const [showCandidates, setShowCandidates] = useState(false)
-  const candidates = activeCandidates(seed, now, new Set(hired))
+  const daily = useGame((s) => s.daily)
+  const foundedAt = useGame((s) => s.foundedAt)
+  const balance = useGame((s) => s.balance)
+  const bankReached = useGame((s) => s.bankReached)
+  const scenario = useGame((s) => s.scenario)
+  const candidates = activeCandidates(seed, now, new Set(hired), candidateMarket({ daily, foundedAt, balance, bankReached, scenario }, now))
   const vehicleOf = (d: Driver) => vehicles.find((v) => v.id === d.vehicleId)
 
   const columns: Column<Driver>[] = [

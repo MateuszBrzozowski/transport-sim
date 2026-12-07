@@ -71,7 +71,7 @@ function NewGameDialog({ canCancel }: { canCancel: boolean }) {
             </p>
           </section>
           <section>
-            <h3>Flota na start</h3>
+            <h3>Start firmy</h3>
             {SCENARIOS.map((s) => (
               <label key={s.id} className={`pick-card${s.id === scenario ? ' active' : ''}`}>
                 <input type="radio" name="scenario" checked={s.id === scenario} onChange={() => setScenario(s.id)} />
@@ -81,12 +81,19 @@ function NewGameDialog({ canCancel }: { canCancel: boolean }) {
                   <br />
                   <span className="small">{s.description}</span>
                   <br />
+                  {s.vehicles.length > 0 && (
+                    <>
+                      <span className="muted small">
+                        {[...s.vehicles.map(([n, c]) => `${n} ${makeModel(catalogVehicle(c))}`), ...s.trailers.map(([n, c]) => `${n} ${makeModel(catalogTrailer(c))}`)].join(', ')}
+                      </span>
+                      <br />
+                    </>
+                  )}
                   <span className="muted small">
-                    {[...s.vehicles.map(([n, c]) => `${n} ${makeModel(catalogVehicle(c))}`), ...s.trailers.map(([n, c]) => `${n} ${makeModel(catalogTrailer(c))}`)].join(', ')}
-                  </span>
-                  <br />
-                  <span className="muted small">
-                    W leasingu; raty i ubezpieczenie ok. {fmtMoney(Math.round(daily[s.id]))} na dobę; po jednym kierowcy na pojazd.
+                    Gotówka {fmtMoney(s.balance)}.{' '}
+                    {s.vehicles.length > 0
+                      ? `Flota w leasingu; raty i ubezpieczenie ok. ${fmtMoney(Math.round(daily[s.id]))} na dobę; po jednym kierowcy na pojazd.`
+                      : `Pojazdy kupujesz w Sklepie, kierowców zatrudniasz (od startu ${s.startPool} kandydatów kat. B).`}
                   </span>
                 </span>
               </label>

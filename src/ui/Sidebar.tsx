@@ -2,7 +2,7 @@ import { type ReactNode, useState } from 'react'
 import { cancelTerms, findJob, lateness, orderStage, planLateness } from '../sim/contract'
 import { firstDrive, hosAt, jobDepartsAt, jobEndsAt, jobKey, queueEnd, vehicleView } from '../sim/job'
 import { REACH_NAMES, isOnMarket, offerById } from '../sim/market'
-import { ARRIVE_EARLY_MS, firstMovable, orderPhases } from '../sim/queue'
+import { ARRIVE_EARLY_MS, canRedirect, firstMovable, orderPhases } from '../sim/queue'
 import type { Job, Offer, Order, Phase, Trailer, Vehicle } from '../sim/types'
 import {
   BODY_NAMES,
@@ -584,6 +584,7 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
   const revealOrder = useGame((s) => s.revealOrder)
   const cancelJob = useGame((s) => s.cancelJob)
   const moveJob = useGame((s) => s.moveJob)
+  const redirectJob = useGame((s) => s.redirectJob)
   const setJobDepart = useGame((s) => s.setJobDepart)
   const setJobRest = useGame((s) => s.setJobRest)
   const focusJob = useGame((s) => s.focusJob)
@@ -591,6 +592,16 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
   // Rozwinięte karty: przetrwają przeliczenie kolejki (zlecenie po id). Ostatnio rozwinięta jest wyróżniona na mapie.
   const [open, setOpen] = useState<string[]>([])
   const keep = firstMovable(v, now)
+  const redirect = (i: number, o: Order | null) => {
+    const cur = v.jobs[0]
+    const curOrder = cur.orderId ? orders.find((x) => x.id === cur.orderId) : null
+    const what = curOrder ? `zlecenie #${curOrder.no} (jeszcze bez ładunku)` : 'powrót do bazy'
+    const msg =
+      `Przekierować ${v.name}? Pojazd przerwie ${what} tam, gdzie jest, najpierw zrobi #${o?.no}, a potem wróci do przerwanego.` +
+      (curOrder ? `
+Sprawdź po zmianie, czy zdąży na okno załadunku #${curOrder.no}.` : '')
+    if (confirm(msg)) redirectJob(v.id, i)
+  }
   const remove = (i: number, o: Order | null) => {
     const started = i < keep
     const msg = started
@@ -642,6 +653,16 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
                 </button>
                 {o && <span className="job-price">{fmtMoney(o.price)}</span>}
                 <span className="job-actions">
+                  {!started && canRedirect(v, i, now) && (
+                    <button
+                      className="mini"
+                      title="Zrób teraz (przekierowanie): pojazd przerwie bieżące zadanie, zrobi to zlecenie i wróci do przerwanego"
+                      disabled={busy}
+                      onClick={() => redirect(i, o)}
+                    >
+                      ⤒ teraz
+                    </button>
+                  )}
                   {!started && (
                     <>
                       <button className="mini" title="Wcześniej (dojazdy przeliczą się od nowa)" disabled={busy || i - 1 < keep} onClick={() => moveJob(v.id, i, -1)}>

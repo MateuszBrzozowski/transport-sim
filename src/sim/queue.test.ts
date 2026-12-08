@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildPhases, jobDepartsAt, jobEndsAt, jobStartsAt, queueEnd } from './job'
 import { DAILY_REST, NIGHT_REST, advance, freshHos, withTacho } from './hos'
-import { ARRIVE_EARLY_MS, type OrderTimes, approachNeeds, firstMovable, orderLegs, orderPhases, rebuildQueue, retimeJob, stayRoute } from './queue'
+import { ARRIVE_EARLY_MS, type OrderTimes, approachNeeds, canRedirect, firstMovable, orderLegs, orderPhases, rebuildQueue, redirectTail, retimeJob, stayRoute } from './queue'
 import type { Job, LngLat, Route, Vehicle } from './types'
 
 const line = (from: LngLat, to: LngLat, durationS: number): Route => ({
@@ -246,5 +246,40 @@ describe('powrót do bazy przy układaniu kolejki', () => {
     expect(withRest.phases.map((p) => p.kind)).toEqual(['drive', 'rest'])
     expect(jobEndsAt(withRest)).toBe(s(100) + DAILY_REST)
     expect(retimeJob(ret(false), s(0), home, null).phases.map((p) => p.kind)).toEqual(['drive'])
+  })
+})
+
+describe('przekierowanie (zlecenie od razu, bieżące potem)', () => {
+  it('można, gdy pojazd jedzie pod załadunek albo czeka na okno; nie, gdy już ładuje', () => {
+    const v = van(queue([o1, o2, o3]))
+    expect(canRedirect(v, 1, s(10))).toBe(true)
+    expect(canRedirect(v, 2, s(10))).toBe(true)
+    expect(canRedirect(v, 0, s(10))).toBe(false)
+    // Załadunek o1: od 50 s.
+    expect(canRedirect(v, 1, s(55))).toBe(false)
+    // Nic jeszcze nie ruszyło: zwykłe przestawianie, przekierowanie niepotrzebne.
+    expect(canRedirect(v, 1, s(-1))).toBe(false)
+  })
+
+  it('czekanie na okno załadunku to jeszcze nie ładunek', () => {
+    const late = order('late', P.a1, P.b1, s(1000))
+    const jobs = queue([late, o2])
+    const v = van(jobs)
+    expect(jobs[0].phases.some((p) => p.kind === 'wait')).toBe(true)
+    expect(canRedirect(v, 1, s(500))).toBe(true)
+  })
+
+  it('powrót do bazy też można przerwać; jazdy po naczepę nie', () => {
+    const back: Job = { kind: 'return', orderId: null, endPlaceName: 'Baza', phases: buildPhases(T0, P.start, [{ kind: 'drive', label: 'Baza', route: line(P.start, P.a1, 100) }]) }
+    // Zlecenie po powrocie: od końca powrotu (100 s).
+    const j2: Job = { kind: 'order', orderId: o2.id, endPlaceName: o2.to.name, phases: buildPhases(s(100), P.a1, orderLegs(o2, line(P.a1, o2.from.pos, 50), o2.ab)) }
+    expect(canRedirect(van([back, j2]), 1, s(10))).toBe(true)
+    const trailerJob: Job = { ...back, kind: 'trailer', trailerId: 't' }
+    expect(canRedirect(van([trailerJob, j2]), 1, s(10))).toBe(false)
+  })
+
+  it('kolejka po przekierowaniu: wybrane, przerwane, reszta po kolei', () => {
+    const jobs = queue([o1, o2, o3])
+    expect(redirectTail(jobs, 2)).toEqual([jobs[2], jobs[0], jobs[1]])
   })
 })

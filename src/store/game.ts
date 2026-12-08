@@ -19,7 +19,7 @@ import { DELIVERY_MS, type Delivery, type Payment, type Unit, fleetCharges, leas
 import { isOnMarket, offerById } from '../sim/market'
 import { useMarketFilters } from './market'
 import { type DailyTotals, addDelivered, addToDaily } from '../sim/stats'
-import { BASE_REST, approachNeeds, firstMovable, orderPhases, rebuildQueue, stayRoute } from '../sim/queue'
+import { BASE_REST, approachNeeds, canRedirect, firstMovable, orderPhases, rebuildQueue, redirectTail, stayRoute } from '../sim/queue'
 import type { Driver, GameEvent, Job, LngLat, Offer, Order, Place, Route, Trailer, Vehicle } from '../sim/types'
 import { capacityOf, cannotCarry, coupleTrailer, isIdleTractor, isTrailerFree, routeFor, samePlace, hasTacho, swapTrailer, vehicleModel } from '../sim/vehicles'
 
@@ -167,6 +167,8 @@ interface GameState {
   fetchTrailer(vehicleId: string, trailerId: string): Promise<void>
   /** Zdejmuje zadanie z kolejki pojazdu; dalsze zadania układa od nowa (zlecenie zdjętego zadania wraca do „przyjęte”). */
   cancelJob(vehicleId: string, jobIndex: number): void
+  /** Przekierowanie: zlecenie `jobIndex` od razu, bieżące zadanie (jeszcze bez ładunku) zaraz po nim. */
+  redirectJob(vehicleId: string, jobIndex: number): void
   /** Przesuwa niezaczęte zadanie w kolejce pojazdu o `delta` miejsc; dojazdy liczy od nowa. */
   moveJob(vehicleId: string, jobIndex: number, delta: number): Promise<void>
   /** Wyjazd niezaczętego zlecenia z kolejki: od razu albo tak, żeby zdążyć (pojazd stoi tam, gdzie skończył poprzednie). */
@@ -887,6 +889,20 @@ export const useGame = create<GameState>()(
           const order = job.orderId ? orderOf(job.orderId) : null
           if (!dropJob(v, jobIndex, now)) return
           log({ at: now, text: `${v.name}: ${order ? `zdjęto zlecenie #${order.no} z kolejki` : `odwołano zadanie (${firstDrive(job).label})`}` })
+        },
+
+        redirectJob: (vehicleId, jobIndex) => {
+          const v = findVehicle(vehicleId)
+          const now = nowInGame()
+          if (!v || isBusy(vehicleId) || !canRedirect(v, jobIndex, now)) return
+          const cur = v.jobs[0]
+          const chosen = v.jobs[jobIndex]
+          const what = cur.orderId ? `#${orderOf(cur.orderId)?.no}` : 'powrót do bazy'
+          log({ at: now, text: `${v.name}: przekierowanie, najpierw #${orderOf(chosen.orderId!)?.no}, potem ${what}` })
+          // Pojazd zatrzymuje się tam, gdzie jest (paliwo i czas pracy do tej chwili), a kolejka układa się od nowa.
+          const tail = redirectTail(v.jobs, jobIndex)
+          cutVehicleQueue(v, 0, now, null, true)
+          void requeue(vehicleId, tail)
         },
 
         moveJob: async (vehicleId, jobIndex, delta) => {

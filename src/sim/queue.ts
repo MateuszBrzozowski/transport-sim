@@ -1,5 +1,5 @@
 import { DAILY_REST, type Hos, NIGHT_REST, REDUCED_REST } from './hos'
-import { type Leg, buildPhases, firstDrive, hosAt, jobDepartsAt, phaseEndPos, queueEnd } from './job'
+import { type Leg, buildPhases, firstDrive, hosAt, isLoaded, jobDepartsAt, phaseEndPos, queueEnd } from './job'
 import { haversineM } from './geo'
 import type { Job, LngLat, Order, Phase, Route, Vehicle } from './types'
 
@@ -87,6 +87,21 @@ export function firstMovable(v: Vehicle, now: number): number {
   }
   return i
 }
+
+/**
+ * Czy zlecenie `jobIndex` można zrobić od razu, przerywając bieżące zadanie (przekierowanie): bieżące zadanie już trwa,
+ * ale pojazd nic jeszcze nie załadował (jedzie pod załadunek albo czeka na okno) albo wraca do bazy.
+ * Przerwane zadanie wraca do kolejki zaraz za wybranym zleceniem (`redirectTail`), z nowym dojazdem.
+ */
+export function canRedirect(v: Vehicle, jobIndex: number, now: number): boolean {
+  const cur = v.jobs[0]
+  const job = v.jobs[jobIndex]
+  if (!cur || !job || job.kind !== 'order' || firstMovable(v, now) !== 1 || jobIndex < 1) return false
+  return cur.kind === 'return' || (cur.kind === 'order' && !isLoaded(cur, now))
+}
+
+/** Kolejka po przekierowaniu: wybrane zlecenie, potem przerwane zadanie i reszta w dotychczasowej kolejności. */
+export const redirectTail = (jobs: Job[], jobIndex: number): Job[] => [jobs[jobIndex], ...jobs.filter((_, i) => i !== jobIndex)]
 
 /** Dokąd prowadzi dojazd zadania (pierwsza jazda). */
 export function approachTarget(job: Job): LngLat {

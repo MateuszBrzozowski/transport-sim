@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { atBaseAt, baseArrivalAt, buildPhases, cutQueue, isLoaded, jobEndsAt, phaseIndexAt, queueEnd, vehicleView } from './job'
-import { DAILY_REST, NIGHT_REST, freshHos, withTacho } from './hos'
+import { type Leg, atBaseAt, baseArrivalAt, buildPhases, cutQueue, isLoaded, jobEndsAt, phaseIndexAt, queueEnd, vehicleView } from './job'
+import { DAILY_REST, H, type Hos, MIN, NIGHT_REST, advance, freshHos, withTacho } from './hos'
 import type { Job, Route, Vehicle } from './types'
 
 const line = (from: [number, number], to: [number, number], durationS: number): Route => ({
@@ -180,5 +180,45 @@ describe('powrót do bazy z odpoczynkiem', () => {
     expect(atBaseAt(v, s(300))).toBe(false)
     expect(atBaseAt(v, s(600) + H)).toBe(true)
     expect(baseArrivalAt({ ...ret, phases: ret.phases.slice(0, 1) })).toBe(null)
+  })
+})
+
+describe('odpoczynek dobowy w dojeździe do okna załadunku', () => {
+  // Kierowca od 1:00 w pracy: o 16:00 kończy mu się dzień (24 h − 9 h skróconego odpoczynku = 15 h).
+  const day = new Date(2026, 11, 9, 0, 0).getTime()
+  const at = (h: number, m = 0) => day + h * H + m * MIN
+  const tired = (): Hos => ({ ...advance(freshHos(at(1)), 15 * H, 'work'), at: at(16) })
+  const road = (ms: number) => line([0, 0], [0, 1], ms / 1000)
+  const order = (loadFrom: number) => [
+    { kind: 'drive', label: 'Dojazd', route: road(80 * MIN) },
+    { kind: 'wait', label: 'Czeka na okno', until: loadFrom },
+    { kind: 'load', label: 'Załadunek', durationS: 30 * 60 },
+    { kind: 'drive', label: 'Transport', route: line([0, 1], [1, 1], (5 * H + 10 * MIN) / 1000) },
+    { kind: 'unload', label: 'Rozładunek', durationS: 45 * 60 },
+  ] satisfies Leg[]
+
+  it('odpoczynek trwa do wyjazdu na styk z oknem: dojazd, załadunek i transport w jednym dniu pracy', () => {
+    const phases = buildPhases(at(16), [0, 0], order(at(24 + 11)), tired())
+    const toA = phases[0]
+    expect(toA.kind === 'drive' && toA.rests?.map((r) => r.kind)).toEqual(['daily'])
+    expect(toA.endAt).toBe(at(24 + 11))
+    expect(phases.map((p) => p.kind)).toEqual(['drive', 'load', 'drive', 'unload'])
+    const transport = phases[2]
+    // Tylko przerwa 45 min, bez drugiego odpoczynku dobowego.
+    expect(transport.kind === 'drive' && transport.rests?.map((r) => r.kind)).toEqual(['break'])
+    expect(phases[3].endAt).toBe(at(24 + 11, 30) + 5 * H + 10 * MIN + 45 * MIN + 45 * MIN)
+  })
+
+  it('czekanie, które samo jest odpoczynkiem dobowym, zostaje pod załadunkiem', () => {
+    const phases = buildPhases(at(16), [0, 0], order(at(48 + 11)), tired())
+    expect(phases.map((p) => p.kind)).toEqual(['drive', 'wait', 'load', 'drive', 'unload'])
+    const toA = phases[0]
+    expect(toA.kind === 'drive' && toA.rests?.[0].ms).toBeLessThan(11 * H)
+  })
+
+  it('bez odpoczynku w dojeździe pojazd jedzie od razu i czeka pod załadunkiem', () => {
+    const phases = buildPhases(at(8), [0, 0], order(at(14)), freshHos(at(8)))
+    expect(phases.map((p) => p.kind)).toEqual(['drive', 'wait', 'load', 'drive', 'unload'])
+    expect(phases[0].startAt).toBe(at(8))
   })
 })

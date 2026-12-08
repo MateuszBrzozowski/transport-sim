@@ -45,7 +45,9 @@ export function orderPhases(
   const direct = buildPhases(startAt, start, legs, hos)
   if (!onTime) return direct
   const target = o.loadFrom - ARRIVE_EARLY_MS
-  const directDrive = firstDrive({ phases: direct })
+  // Chwilę wyjazdu liczymy z jazdy od razu bez wydłużonego odpoczynku: ile kierowca musi odpocząć, kiedy by dojechał.
+  const plain = buildPhases(startAt, start, legs, hos, false)
+  const directDrive = firstDrive({ phases: plain })
   const departAt = (depart: number) =>
     buildPhases(startAt, start, [{ kind: 'wait', label: `Postój przed wyjazdem do: ${o.from.name}`, until: depart, depart: true }, ...legs], hos)
   const arrival = (phases: Phase[]) => firstDrive({ phases }).endAt
@@ -63,7 +65,7 @@ export function orderPhases(
   // kierowca odpoczywa na miejscu startu i rusza zaraz po odpoczynku, jeśli i tak zdąży na okno albo zacznie załadunek
   // nie później niż przy wyjeździe od razu (wtedy dosypiałby pod załadunkiem, a lepiej w bazie).
   const loadAt = (phases: Phase[]) => phases.find((p) => p.kind === 'load')?.startAt ?? Infinity
-  const directLoad = loadAt(direct)
+  const directLoad = loadAt(plain)
   const rests = (hos?.noTacho ? [NIGHT_REST, lead] : [DAILY_REST, REDUCED_REST, lead]).filter((ms) => ms > 0).sort((a, b) => b - a)
   for (const ms of rests) {
     const phases = departAt(startAt + ms)

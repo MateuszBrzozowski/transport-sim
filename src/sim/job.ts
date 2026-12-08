@@ -1,4 +1,4 @@
-import { type Activity, DAILY_REST, type Hos, REST_NAMES, type RestKind, advance, dutyEnd, idleUntil, planDrive, readyAt, restBeforeWork, restLength } from './hos'
+import { type Activity, DAILY_REST, type Hos, type PlannedRest, REST_NAMES, type RestKind, advance, dutyEnd, idleUntil, planDrive, readyAt, restBeforeWork, restLength } from './hos'
 import { bearingBetween, poseAt } from './movement'
 import type { DriveRest, Job, LngLat, Phase, Route, Vehicle } from './types'
 
@@ -14,18 +14,23 @@ export type Leg =
  * Układa etapy jeden po drugim, zaczynając od `startAt`.
  * Z czasem pracy kierowcy (`hos`, stan nie później niż `startAt`) wstawia przerwy i odpoczynki:
  * w środku jazdy (`rests`) albo jako osobny etap przed załadunkiem i rozładunkiem.
+ * Gdy po jeździe pojazd czekałby na okno, a w jeździe jest odpoczynek dobowy, odpoczynek trwa dłużej
+ * i kierowca dojeżdża na styk (`stretchRest`): czekanie nie zjada mu dnia pracy. `stretch` = false wyłącza to
+ * (wyjazd „na czas” liczy chwilę wyjazdu z planu bez wydłużania).
  */
-export function buildPhases(startAt: number, start: LngLat, legs: Leg[], hos: Hos | null = null): Phase[] {
+export function buildPhases(startAt: number, start: LngLat, legs: Leg[], hos: Hos | null = null, stretch = true): Phase[] {
   let t = startAt
   let pos = start
   let h = hos && idleUntil(hos, startAt)
   const phases: Phase[] = []
-  for (const leg of legs) {
+  for (const [i, leg] of legs.entries()) {
     if (leg.kind === 'drive') {
       const driveMs = leg.route.durationS * 1000
       let rests: DriveRest[] | undefined
       if (h) {
-        const plan = planDrive(h, driveMs)
+        let plan = planDrive(h, driveMs)
+        const next = legs[i + 1]
+        if (stretch && next?.kind === 'wait') plan = stretchRest(h, driveMs, plan, next.until) ?? plan
         h = plan.end
         if (plan.rests.length) rests = plan.rests.map((r) => ({ atS: r.atMs / 1000, ms: r.ms, kind: r.kind }))
       }
@@ -61,6 +66,31 @@ export function buildPhases(startAt: number, start: LngLat, legs: Leg[], hos: Ho
     }
   }
   return phases
+}
+
+/**
+ * Wydłuża ostatni odpoczynek dobowy (albo tygodniowy) w jeździe tak, żeby dojazd skończył się o `until`,
+ * zamiast stać pod załadunkiem. Postój krótszy niż odpoczynek dobowy nie kończy dnia pracy, więc pod załadunkiem
+ * tylko by go zjadał; dołożony do odpoczynku przesuwa początek dnia na później. Null, gdy nie ma czego wydłużać
+ * albo samo czekanie jest odpoczynkiem dobowym (wtedy dzień zaczyna się od załadunku i tak jest lepiej).
+ */
+function stretchRest(h0: Hos, driveMs: number, plan: { rests: PlannedRest[]; end: Hos }, until: number): { rests: PlannedRest[]; end: Hos } | null {
+  const arrive = h0.at + driveMs + plan.rests.reduce((sum, r) => sum + r.ms, 0)
+  if (until <= arrive) return null
+  const k = plan.rests.findLastIndex((r) => r.kind !== 'break')
+  if (k === -1 || idleUntil(plan.end, until).dayStart === null) return null
+  // Stan na początku tego odpoczynku: jazda i postoje przed nim bez zmian.
+  let h = h0
+  let done = 0
+  for (const r of plan.rests.slice(0, k)) {
+    h = advance(advance(h, r.atMs - done, 'drive'), r.ms, 'idle')
+    done = r.atMs
+  }
+  const rest = { ...plan.rests[k], ms: plan.rests[k].ms + until - arrive }
+  h = advance(advance(h, rest.atMs - done, 'drive'), rest.ms, 'idle')
+  const after = planDrive(h, driveMs - rest.atMs)
+  const rests = [...plan.rests.slice(0, k), rest, ...after.rests.map((r) => ({ ...r, atMs: r.atMs + rest.atMs }))]
+  return { rests, end: after.end }
 }
 
 export const restLabel = (kind: RestKind) => REST_NAMES[kind]

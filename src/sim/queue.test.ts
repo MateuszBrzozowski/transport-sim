@@ -231,10 +231,11 @@ describe('wyjazd na czas', () => {
     expect(jobDepartsAt(job)).toBeGreaterThanOrEqual(T + 15 * H + NIGHT_REST)
     expect(drive.rests ?? []).toEqual([])
     expect(drive.endAt).toBeLessThanOrEqual(order.loadFrom - ARRIVE_EARLY_MS)
-    // „Od razu”: dośpi tylko brakujące 4,1 h, nie pełne 9 h.
+    // „Od razu”: sen trwa do wyjazdu na styk z oknem (przespane 4,9 h się liczy), zamiast dospać 4,1 h i czekać pod załadunkiem.
     const direct = orderPhases(now, [0, 0], order, near, aToB, h, false)
     const d = direct.find((x) => x.kind === 'drive')!
-    expect(d.kind === 'drive' && d.rests).toEqual([{ atS: 0, ms: NIGHT_REST - 4.9 * H, kind: 'daily' }])
+    expect(d.kind === 'drive' && d.rests).toEqual([{ atS: 0, ms: order.loadFrom - 8 * 60_000 - now, kind: 'daily' }])
+    expect(d.endAt).toBe(order.loadFrom)
   })
 })
 

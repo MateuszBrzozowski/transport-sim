@@ -18,6 +18,13 @@ describe('companyStats', () => {
     expect(s.revenue30).toBe(2_500)
     expect(s.revenueTotal).toBe(11_500)
   })
+
+  it('wiek firmy w dniach kalendarzowych, jak dzień gry na górnym pasku', () => {
+    const founded = new Date(2026, 11, 1, 20).getTime()
+    expect(companyStats({}, founded, new Date(2026, 11, 1, 23).getTime(), 0).ageDays).toBe(0)
+    // Dzień 6 rano: pełnych dób od założenia tylko 4,5, ale minęło 5 północy.
+    expect(companyStats({}, founded, new Date(2026, 11, 6, 8).getTime(), 0).ageDays).toBe(5)
+  })
 })
 
 describe('bank', () => {

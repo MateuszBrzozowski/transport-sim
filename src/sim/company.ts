@@ -1,5 +1,5 @@
 import type { DailyTotals } from './stats'
-import { dayKey } from './stats'
+import { dayKey, gameDay } from './stats'
 import type { VehicleClass } from './vehicles'
 
 /**
@@ -15,7 +15,7 @@ import type { VehicleClass } from './vehicles'
 const DAY = 24 * 3_600_000
 
 export interface CompanyStats {
-  /** Dni od założenia firmy. */
+  /** Pełne dni od założenia firmy: minione północe, jak „Dzień N” na górnym pasku (dzień 6 = 5 dni). */
   ageDays: number
   /** Dostarczone zlecenia, od początku. */
   delivered: number
@@ -37,7 +37,7 @@ export function companyStats(daily: DailyTotals, foundedAt: number, now: number,
   for (let i = 0; i < 30; i++) recent.add(dayKey(now - i * DAY))
   let revenue30 = 0
   for (const k of recent) revenue30 += daily[k]?.income ?? 0
-  return { ageDays: Math.max(0, (now - foundedAt) / DAY), delivered, revenue30, revenueTotal, balance }
+  return { ageDays: gameDay(foundedAt, now) - 1, delivered, revenue30, revenueTotal, balance }
 }
 
 /** Wymaganie (do pokazania postępu): ile jest, ile trzeba. */

@@ -328,6 +328,21 @@ export interface HosOutlook {
   weeklyFreeUntil: number
   /** Gdy kierowca stoi: ile jeszcze postoju brakuje do zaliczenia odpoczynku dobowego i tygodniowego (0 = zaliczony). */
   resting: { forMs: number; dailyLeftMs: number; weeklyLeftMs: number } | null
+  /** Od kiedy może pracować: `h.at`, gdy może od razu, inaczej po postoju, który musi zrobić (trwający już postój się liczy). */
+  readyAt: number
+}
+
+/** Od kiedy kierowca może pracować (jechać): postój, który trwa, liczy się do wymaganego odpoczynku. */
+export function readyAt(h0: Hos): number {
+  let h = rollWeek(h0)
+  for (let i = 0; i < MAX_STEPS; i++) {
+    const a = allowance(h)
+    if (a.ms > 0) return h.at
+    // Zwykle wystarcza jeden krok; gdy brakujący czas wyjdzie ≤ 0 (np. skrócony odpoczynek już niedostępny), idziemy po kwadransie.
+    const left = restLength(h, a.kind) - h.restMs
+    h = advance(h, left > 0 ? left : 15 * 60_000, 'idle')
+  }
+  return h.at
 }
 
 export function hosOutlook(h0: Hos): HosOutlook {
@@ -352,5 +367,6 @@ export function hosOutlook(h0: Hos): HosOutlook {
             weeklyLeftMs: Math.max(0, weeklyRestOf(h) - h.restMs),
           }
         : null,
+    readyAt: readyAt(h),
   }
 }

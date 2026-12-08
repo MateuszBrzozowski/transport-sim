@@ -66,9 +66,11 @@ export function Drawer() {
           <button className={tab === 'market' ? 'active' : ''} onClick={() => pick('market')}>
             Giełda <span className="count">{marketOpen ? offers.length : '🔒'}</span>
           </button>
-          <button className={tab === 'basket' ? 'active' : ''} onClick={() => pick('basket')} title="Oferty odłożone do planowania dnia pojazdu">
-            Koszyk <span className="count">{basketCount}</span>
-          </button>
+          {marketOpen && (
+            <button className={tab === 'basket' ? 'active' : ''} onClick={() => pick('basket')} title="Oferty z giełdy odłożone do planowania dnia pojazdu">
+              Koszyk <span className="count">{basketCount}</span>
+            </button>
+          )}
           <button className={tab === 'orders' ? 'active' : ''} onClick={() => pick('orders')}>
             Moje zlecenia <span className="count">{open}</span>
           </button>
@@ -94,7 +96,7 @@ export function Drawer() {
         <div className="drawer-body">
           {tab === 'market' && (marketOpen ? <MarketTab key="market" offers={offers} now={now} board="market" /> : <MarketLocked />)}
           {tab === 'ads' && <MarketTab key="ads" offers={ads.offers} now={now} board="ads" />}
-          {tab === 'basket' && <BasketTab now={now} onTown={searchLoads} />}
+          {tab === 'basket' && marketOpen && <BasketTab now={now} onTown={searchLoads} />}
           {tab === 'orders' && <OrdersTab now={now} onTown={searchLoads} />}
           {tab === 'fleet' && <FleetTab />}
           {tab === 'shop' && <ShopTab />}
@@ -126,7 +128,10 @@ const SIZE_PRESETS: SizePreset[] = [
 ]
 const presetText = (p: SizePreset) => `${p.label} (${BODY_NAMES[p.body]}, do ${fmtTons(p.maxKg)}${p.pallets ? `, ${p.pallets} pal.` : ''})`
 
-/** Giełda albo ogłoszenia (`board`): ta sama tabela, filtry i tryb „dla pojazdu”, osobne ustawienia filtrów. */
+/**
+ * Giełda albo ogłoszenia (`board`): ta sama tabela i filtry, osobne ustawienia filtrów. Koszyk i tryb „dla pojazdu”
+ * (ocena, czy zdąży) ma tylko giełda: w ogłoszeniach gracz planuje sam.
+ */
 function MarketTab({ offers, now, board }: { offers: Offer[]; now: number; board: Board }) {
   const base = useGame((s) => s.base)
   const vehicles = useGame((s) => s.vehicles)
@@ -156,7 +161,8 @@ function MarketTab({ offers, now, board }: { offers: Offer[]; now: number; board
 
   // Tryb „dla pojazdu” (ten sam pojazd co w koszyku): start tam i wtedy, gdzie pojazd będzie wolny,
   // po kolejce i (opcjonalnie) po kursach z koszyka. Każda oferta dostaje szacunek, czy zdąży.
-  const v = vehicles.find((x) => x.id === vehicleId) ?? null
+  const planner = board === 'market'
+  const v = planner ? (vehicles.find((x) => x.id === vehicleId) ?? null) : null
   const fit = v ? vehicleFit(v, now) : null
 
   const applyPreset = (i: number) => {
@@ -273,7 +279,7 @@ function MarketTab({ offers, now, board }: { offers: Offer[]; now: number; board
   )
 
   const columns: Column<Offer>[] = [
-    { key: 'basket', label: '', render: (o) => <BasketToggle id={o.id} /> },
+    ...(planner ? [{ key: 'basket', label: '', render: (o: Offer) => <BasketToggle id={o.id} /> }] : []),
     { key: 'no', label: 'Nr', render: (o) => `#${o.no}`, sort: (o) => o.no },
     ...(v && fit
       ? [
@@ -372,17 +378,19 @@ function MarketTab({ offers, now, board }: { offers: Offer[]; now: number; board
   return (
     <>
       <Filters>
-        <label title="Pokazuje oferty, które ten pojazd przewiezie, blisko miejsca, gdzie będzie wolny, z szacunkiem, czy zdąży. Ten sam pojazd co w koszyku">
-          Dla{' '}
-          <select value={vehicleId ?? ''} onChange={(e) => setVehicle(e.target.value || null)}>
-            <option value="">każdego pojazdu</option>
-            {vehicles.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}: {unitText(x, trailers)}
-              </option>
-            ))}
-          </select>
-        </label>
+        {planner && (
+          <label title="Pokazuje oferty, które ten pojazd przewiezie, blisko miejsca, gdzie będzie wolny, z szacunkiem, czy zdąży. Ten sam pojazd co w koszyku">
+            Dla{' '}
+            <select value={vehicleId ?? ''} onChange={(e) => setVehicle(e.target.value || null)}>
+              <option value="">każdego pojazdu</option>
+              {vehicles.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}: {unitText(x, trailers)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {v && (
           <>
             <label title="Załadunek najwyżej tyle km (w linii prostej) od miejsca, gdzie pojazd będzie wolny">

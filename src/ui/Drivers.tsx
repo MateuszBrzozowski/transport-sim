@@ -130,7 +130,8 @@ export function HosOutlookInfo({ d, now }: { d: Driver; now: number }) {
               </>
             ) : (
               <>
-                Teraz musi {o.next.kind === 'weekly' ? <strong>mieć wolne</strong> : <strong>się przespać</strong>} ({hrs(o.next.restMs)}), zanim znowu pojedzie.
+                Teraz musi {o.next.kind === 'weekly' ? <strong>mieć wolne</strong> : <strong>się przespać</strong>} ({hrs(o.next.restMs)}), zanim znowu pojedzie: może
+                ruszyć od <strong>{fmtWhen(o.readyAt, now)}</strong>.
               </>
             )}
           </li>
@@ -172,7 +173,8 @@ export function HosOutlookInfo({ d, now }: { d: Driver; now: number }) {
             </>
           ) : (
             <>
-              Teraz musi zrobić <strong>{REST_ACC[o.next.kind]}</strong> ({hrs(o.next.restMs)}), zanim znowu pojedzie.
+              Teraz musi zrobić <strong>{REST_ACC[o.next.kind]}</strong> ({hrs(o.next.restMs)}), zanim znowu pojedzie: może ruszyć od{' '}
+              <strong>{fmtWhen(o.readyAt, now)}</strong>.
             </>
           )}
         </li>
@@ -291,12 +293,18 @@ function DriverGlance({ d, now }: { d: Driver; now: number }) {
   const text =
     o.next.driveMs > 0
       ? `Może jechać jeszcze ${hrs(o.next.driveMs)}, potem ${restName} ${hrs(o.next.restMs)}.`
-      : `Teraz musi zrobić: ${restName} ${hrs(o.next.restMs)}.`
+      : `Teraz musi zrobić: ${restName} ${hrs(o.next.restMs)}${o.resting ? `, zostało ${hrs(o.readyAt - now)}` : ''}.`
   return (
     <div className="driver-glance">
       <p>
         {o.resting && <span className="muted">Odpoczywa od {hrs(o.resting.forMs)}. </span>}
         {text}
+        {o.next.driveMs === 0 && (
+          <>
+            {' '}
+            Może pracować od <strong>{fmtWhen(o.readyAt, now)}</strong>.
+          </>
+        )}
       </p>
       {s.dayStart !== null && (
         <div className="glance-bar" title={`Dzień pracy od ${fmtWhen(s.dayStart, now)}, odpoczynek najpóźniej od ${fmtWhen(s.dutyEndAt, now)}`}>

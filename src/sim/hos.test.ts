@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BREAK, DAILY_REST, H, MIN, NIGHT_REST, REDUCED_REST, VAN_WEEKLY_REST, WEEKLY_REST, advance, allowance, freshHos, hosOutlook, hosSummary, mondayOf, planDrive, restBeforeWork, withTacho } from './hos'
+import { BREAK, DAILY_REST, H, MIN, NIGHT_REST, REDUCED_REST, VAN_WEEKLY_REST, WEEKLY_REST, advance, allowance, freshHos, hosOutlook, hosSummary, mondayOf, readyAt, planDrive, restBeforeWork, withTacho } from './hos'
 
 // Środa 2 grudnia 2026, 8:00 czasu lokalnego.
 const WED = new Date(2026, 11, 2, 8).getTime()
@@ -150,6 +150,28 @@ describe('co dalej (panel kierowcy)', () => {
       h = advance(h, DAILY_REST + 3.5 * H, 'idle')
     }
     expect(hosOutlook(h).weekLeftMs).toBe(0)
+  })
+
+  it('od kiedy może pracować: wypoczęty od razu, po dniu jazdy po dokończeniu odpoczynku', () => {
+    expect(readyAt(freshHos(WED))).toBe(WED)
+    let h = advance(freshHos(WED), 4.5 * H, 'drive')
+    expect(readyAt(h)).toBe(h.at + BREAK)
+    h = advance(h, BREAK, 'idle')
+    h = advance(h, 4.5 * H, 'drive')
+    h = advance(h, BREAK, 'idle')
+    h = advance(h, H, 'drive')
+    // 10 h jazdy: dzień wyczerpany, odpoczynek dobowy (skrócony 9 h); przespane 4 h się liczą.
+    h = advance(h, 4 * H, 'idle')
+    const ready = readyAt(h)
+    expect(ready).toBe(h.at + REDUCED_REST - 4 * H)
+    expect(allowance(advance(h, ready - h.at, 'idle')).ms).toBeGreaterThan(0)
+    expect(allowance(advance(h, ready - h.at - MIN, 'idle')).ms).toBe(0)
+  })
+
+  it('bus w trakcie snu: liczy się już przespany czas', () => {
+    let h = advance(withTacho(freshHos(WED), false), 15 * H, 'drive')
+    h = advance(h, 4 * H, 'idle')
+    expect(readyAt(h)).toBe(h.at + NIGHT_REST - 4 * H)
   })
 })
 

@@ -15,6 +15,7 @@ import { atBaseAt, buildPhases, cutQueue, firstDrive, hosAt, isLoaded, jobDepart
 import { type LedgerEntry, cancelPenalty, fixedCharges, jobFuel, jobLatePenalty } from '../sim/money'
 import { DELIVERY_MS, type Delivery, type Payment, type Unit, fleetCharges, leasePayoff, nextSideNo, purchase, saleTerms, unitCosts } from '../sim/ownership'
 import { isOnMarket, offerById } from '../sim/market'
+import { useMarketFilters } from './market'
 import { type DailyTotals, addDelivered, addToDaily } from '../sim/stats'
 import { approachNeeds, firstMovable, orderPhases, rebuildQueue, stayRoute } from '../sim/queue'
 import type { Driver, GameEvent, Job, LngLat, Offer, Order, Place, Route, Trailer, Vehicle } from '../sim/types'
@@ -592,8 +593,25 @@ export const useGame = create<GameState>()(
 
         setBasketVehicle: (id) => set({ basketVehicleId: id }),
         searchForVehicle: (id) => {
-          set({ basketVehicleId: id, selection: { kind: 'vehicle', id }, plan: null })
-          get().setDrawer(get().marketSince === null || get().drawerTab === 'ads' ? 'ads' : 'market')
+          // Giełda: tryb „dla pojazdu” z oceną, czy zdąży. Ogłoszenia jej nie mają (tam gracz planuje sam):
+          // ustawiamy tylko filtry pod ładowność i miejsce, gdzie pojazd będzie wolny.
+          const market = get().marketSince !== null
+          set({ ...(market ? { basketVehicleId: id } : {}), selection: { kind: 'vehicle', id }, plan: null })
+          const v = findVehicle(id)
+          if (!market && v) {
+            const end = queueEnd(v, nowInGame())
+            const cap = capacityOf(v, get().trailers.find((t) => t.id === end.trailerId) ?? null)
+            useMarketFilters.getState().setFilters('ads', {
+              text: nearestTown(end.pos).name,
+              searchIn: 'a',
+              otherText: '',
+              body: cap?.body ?? '',
+              minT: '',
+              maxT: cap ? String(cap.capacityKg / 1000) : '',
+              maxPal: cap?.pallets ? String(cap.pallets) : '',
+            })
+          }
+          get().setDrawer(market ? 'market' : 'ads')
         },
 
         takeBasket: () => {

@@ -111,7 +111,7 @@ function OfferDetails({ id }: { id: string }) {
         <button className="primary" disabled={!onMarket} onClick={() => take(offer.id)}>
           Weź zlecenie
         </button>
-        <BasketToggle id={offer.id} label />
+        {offer.source !== 'ads' && <BasketToggle id={offer.id} label />}
       </div>
     </section>
   )

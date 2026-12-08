@@ -82,12 +82,17 @@ Gdy firma spełni wymagania, przychodzi powiadomienie. Kwota abonamentu to szacu
 ## Ogłoszenia
 
 Druga „giełda”: symulacja lokalnych portali z ogłoszeniami. Ten sam model oferty (`Offer` z `source: 'ads'` i `poster`),
-więc koszyk, tryb „Dla pojazdu”, przydział i kolejka działają tak samo. Id zaczyna się od „a”, numery od 100000.
+więc przydział i kolejka działają tak samo. Id zaczyna się od „a”, numery od 100000.
+- **bez ułatwiaczy planowania:** w ogłoszeniach nie ma koszyka ani trybu „Dla pojazdu” (ocena, czy pojazd zdąży, i przydział całej
+  kolejki). Gracz z małą flotą planuje sam, a narzędzia dostaje razem z giełdą (zakładka Koszyk pojawia się po wykupieniu
+  abonamentu), bo przy większej flocie bez nich nie da się grać. „Szukaj ładunku” przy zamkniętej giełdzie ustawia w ogłoszeniach
+  tylko filtry: miejscowość, gdzie pojazd będzie wolny (z okolicą do 100 km), zabudowę i ładowność. Ostrzeżenie „nie zdąży / kara”
+  w podglądzie przydziału zostaje (decyzja do sprawdzenia w grze);
 - trzy warstwy, jak na lokalnych portalach (widzisz to, co blisko):
   - **cały kraj:** ok. 1 tys. ogłoszeń na dobę (giełda: ok. 6,5 tys., z tego busy ok. 1/4), naraz ok. 600;
   - **okolice bazy:** ok. 85 na dobę, załadunek do 35 km od bazy, kursy lokalne i regionalne; naraz ok. 90 w promieniu 50 km;
   - **okolice pojazdów:** ok. 30 na dobę na każdą miejscowość, w której pojazd stoi albo skończy kolejkę; 40% z nich jedzie w stronę bazy (powroty);
-  - ogłoszenie z okolic pojazdu znika z listy, gdy żaden pojazd już tam nie stoi ani nie jedzie (zostaje w koszyku i w zleceniach, bo da się je odtworzyć z id);
+  - ogłoszenie z okolic pojazdu znika z listy, gdy żaden pojazd już tam nie stoi ani nie jedzie (zostaje w zleceniach, bo da się je odtworzyć z id);
 - 65% busy, 35% solówki, bez zestawów naczepowych;
 - zasięg: 55% lokalne, 35% regionalne, 10% krajowe; miejscowości ważone `pop^0.5` (mniejsze też dają ogłoszenia);
 - dają je osoby prywatne i małe firmy (przeprowadzki, meble ze sklepu, skład budowlany, hurtownia, gospodarstwo…);

@@ -1,7 +1,7 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef } from 'react'
 import { type Lateness, STAGE_NAMES, type Stage } from '../sim/contract'
 import { nearestTown } from '../data/places'
-import { activeAds } from '../sim/ads'
+import { type RushClass, activeAds } from '../sim/ads'
 import { queueEnd } from '../sim/job'
 import { activeOffers } from '../sim/market'
 import type { Offer, Order, Trailer, Vehicle } from '../sim/types'
@@ -55,10 +55,15 @@ export function fleetCapacities(vehicles: Vehicle[], trailers: Trailer[]): Capac
 
 export const fitsFleet = (o: Offer, caps: Capacity[]) => caps.some((c) => cannotCarry(c, o) === null)
 
-/** Oferty na giełdzie teraz (bez wziętych przez gracza). Odświeżane co 2 s. */
+/** Klasa pojazdu dla pilnych ogłoszeń (ciągnik: losowo). */
+const rushClass = (v: Vehicle): RushClass => {
+  const cls = vehicleModel(v).cls
+  return cls === 'van' || cls === 'rigid' ? cls : 'any'
+}
+
 /**
  * Ogłoszenia widoczne teraz (bez wziętych przez gracza): cały kraj oraz okolice bazy i pojazdów
- * (gdzie stoją i gdzie skończą kolejkę), jak na lokalnych portalach.
+ * (gdzie stoją i gdzie skończą kolejkę), jak na lokalnych portalach; do tego pilne, po strumieniu na pojazd.
  */
 export function useAds(): { offers: Offer[]; now: number } {
   const now = useGameNow(2000)
@@ -69,13 +74,24 @@ export function useAds(): { offers: Offer[]; now: number } {
   const baseTown = nearestTown(base.pos).id
   const towns = vehicles.flatMap((v) => [nearestTown(v.pos).id, nearestTown(queueEnd(v, now).pos).id])
   const focusKey = [...new Set(towns)].sort().join(',')
+  // Pilne: każdy pojazd tam, gdzie będzie wolny (koniec kolejki), z klasą; posortowane, żeby kolejność floty nie zmieniała strumieni.
+  const rushKey = vehicles
+    .map((v) => `${nearestTown(queueEnd(v, now).pos).id}:${rushClass(v)}`)
+    .sort()
+    .join(',')
   const offers = useMemo(
-    () => activeAds(seed, now, new Set(orders.map((o) => o.id)), { base: baseTown, vehicles: focusKey ? focusKey.split(',') : [] }),
-    [seed, now, orders, baseTown, focusKey],
+    () =>
+      activeAds(seed, now, new Set(orders.map((o) => o.id)), {
+        base: baseTown,
+        vehicles: focusKey ? focusKey.split(',') : [],
+        rush: rushKey ? rushKey.split(',').map((e) => ({ town: e.split(':')[0], cls: e.split(':')[1] as RushClass })) : [],
+      }),
+    [seed, now, orders, baseTown, focusKey, rushKey],
   )
   return { offers, now }
 }
 
+/** Oferty na giełdzie teraz (bez wziętych przez gracza). Odświeżane co 2 s. */
 export function useMarket(): { offers: Offer[]; now: number } {
   const now = useGameNow(2000)
   const seed = useGame((s) => s.seed)

@@ -328,7 +328,22 @@ function MarketTab({ offers, now, board }: { offers: Offer[]; now: number; board
     { key: 'kg', label: 'Masa', render: (o) => fmtTons(o.weightKg), sort: (o) => o.weightKg, align: 'right' },
     { key: 'pal', label: 'Palety', render: (o) => o.pallets || '–', sort: (o) => o.pallets, align: 'right' },
     { key: 'body', label: 'Zabudowa', render: bodiesText, sort: bodiesText },
-    { key: 'price', label: 'Stawka', render: (o) => fmtMoney(o.price), sort: (o) => o.price, align: 'right' },
+    {
+      key: 'price',
+      label: 'Stawka',
+      render: (o) => (
+        <span className="nowrap">
+          {fmtMoney(o.price)}
+          {o.rush ? (
+            <span className="rush" title="Pilne: ładunek od ręki, stawka z dopłatą za pilność">
+              {' '}↑{fmtMoney(o.rush)}
+            </span>
+          ) : null}
+        </span>
+      ),
+      sort: (o) => o.price,
+      align: 'right',
+    },
     {
       key: 'rate',
       label: 'zł/km',
@@ -683,6 +698,7 @@ function OrdersTab({ now, onTown }: { now: number; onTown: (town: string) => voi
       render: (o) => (
         <span className="nowrap">
           {fmtMoney(o.price)}
+          {o.rush ? <span className="rush"> ↑{fmtMoney(o.rush)}</span> : null}
           {o.penaltyZl ? <span className="money-minus"> {fmtMoney(-o.penaltyZl)}</span> : null}
         </span>
       ),

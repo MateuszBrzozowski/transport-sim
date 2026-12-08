@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ADS_MAX_LIFE_MS, ADS_SLOT_MS, activeAds, adById, slotAds } from './ads'
+import { ADS_MAX_LIFE_MS, ADS_SLOT_MS, type RushClass, activeAds, adById, slotAds, slotRushAds } from './ads'
 import { townById } from '../data/places'
 import { haversineM } from './geo'
 import { offerById } from './market'
@@ -78,5 +78,55 @@ describe('ogłoszenia z okolic bazy i pojazdów', () => {
     const big = vans.filter((o) => o.pallets > 5).length / vans.length
     expect(big).toBeGreaterThan(0.03)
     expect(big).toBeLessThan(0.3)
+  })
+})
+
+describe('pilne ogłoszenia (ładunek od ręki)', () => {
+  const first = Math.floor(new Date(2026, 11, 8, 0).getTime() / ADS_SLOT_MS)
+  const slots = Array.from({ length: (24 * H) / ADS_SLOT_MS }, (_, i) => first + i)
+  const rushDay = (seed: number, town: string, cls: RushClass, k = 0) => slots.flatMap((s) => slotRushAds(seed, s, 'kutno', town, cls, k))
+  it('każdy pojazd ma swoje, także w bazie: trzy busy w bazie to trzy razy więcej', () => {
+    const one = rushDay(21, 'kutno', 'van')
+    expect(one.length).toBeGreaterThan(6)
+    expect(one.length).toBeLessThan(25)
+    const at = new Date(2026, 11, 8, 11).getTime()
+    const count = (n: number) =>
+      activeAds(21, at, new Set(), { base: 'kutno', vehicles: [], rush: Array.from({ length: n }, () => ({ town: 'kutno', cls: 'van' as const })) }).filter(
+        (o) => o.rush,
+      ).length
+    expect(count(0)).toBe(0)
+    expect(count(3)).toBeGreaterThan(count(1))
+    expect(slots.flatMap((s) => slotAds(21, s)).some((o) => o.rush)).toBe(false)
+  })
+  it('pojawiają się o każdej porze, także w nocy', () => {
+    const all = [21, 22, 23, 24].flatMap((seed) => rushDay(seed, 'kutno', 'van'))
+    const hours = new Set(all.map((o) => new Date(o.publishedAt).getHours()))
+    expect([...hours].some((h) => h < 6 || h >= 20)).toBe(true)
+  })
+  it('większość pasuje do klasy pojazdu', () => {
+    const vans = [31, 32, 33].flatMap((seed) => rushDay(seed, 'lodz', 'van'))
+    const rigids = [31, 32, 33].flatMap((seed) => rushDay(seed, 'lodz', 'rigid'))
+    expect(vans.filter((o) => loadTier(o) === 'van').length / vans.length).toBeGreaterThan(0.6)
+    expect(rigids.filter((o) => loadTier(o) !== 'van').length / rigids.length).toBeGreaterThan(0.6)
+  })
+  it('załadunek za 0,5–2,5 h, wiszą najwyżej godzinę, dopłata 10–40% (wliczona w stawkę)', () => {
+    const rush = [...rushDay(22, 'kutno', 'van'), ...rushDay(23, 'lodz', 'rigid', 1)]
+    for (const o of rush) {
+      expect(o.loadFrom - o.publishedAt).toBeGreaterThanOrEqual(0.5 * H)
+      expect(o.loadFrom - o.publishedAt).toBeLessThanOrEqual(2.75 * H)
+      expect(o.expiresAt - o.publishedAt).toBeLessThanOrEqual(H)
+      expect(o.expiresAt).toBeLessThanOrEqual(o.loadTo)
+      const base = o.price - o.rush!
+      expect(o.rush!).toBeGreaterThanOrEqual(Math.min(50, base * 0.1) - 10)
+      expect(o.rush!).toBeLessThanOrEqual(Math.max(50, base * 0.4) + 10)
+    }
+  })
+  it('każde da się odtworzyć z id', () => {
+    const rush = [...rushDay(24, 'plock', 'rigid', 2), ...rushDay(24, 'kutno', 'any')]
+    expect(rush.length).toBeGreaterThan(0)
+    for (const o of rush) {
+      expect(adById(24, o.id)).toEqual(o)
+      expect(offerById(24, o.id)).toEqual(o)
+    }
   })
 })

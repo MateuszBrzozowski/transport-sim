@@ -76,3 +76,31 @@ export function pickDestination(a: Town, reach: Reach, towns: Town[], rand: () =
 }
 
 export const pick = <T>(xs: T[], rand: () => number) => xs[Math.floor(rand() * xs.length)]
+
+/**
+ * Pilne zlecenia (ładunek od ręki): załadunek za 0,5–2,5 h, ogłoszenie wisi 20–60 min, stawka wyższa o 10–40%
+ * (`Offer.rush` = dopłata w zł, już w `price`). Pojawiają się tylko na bieżąco, więc nie da się ich zaplanować
+ * z wyprzedzeniem: nagradzają gracza, który zagląda do gry na bieżąco. Pojawiają się o każdej porze (w nocy rzadziej),
+ * bo gracz może zacząć grać o dowolnej godzinie. Im wyższa dopłata, tym szybciej ktoś je bierze.
+ */
+/** Natężenie pilnych zleceń wg godziny: jak zwykłych, ale w nocy nie mniej niż 40% szczytu. */
+export const rushHourFactor = (hourFactor: number) => Math.max(0.4, hourFactor)
+export const RUSH_SHARE: [number, number] = [0.1, 0.4]
+const RUSH_H = 3_600_000
+
+/** Kwadrans nie wcześniej niż `t`. */
+const ceilQuarter = (t: number) => Math.ceil(t / (15 * 60_000)) * 15 * 60_000
+
+/** Terminy pilnego zlecenia: okno załadunku, udział dopłaty w stawce i koniec wiszenia. */
+export function rushTerms(publishedAt: number, rand: () => number): { loadFrom: number; loadTo: number; share: number; expiresAt: number } {
+  const loadFrom = ceilQuarter(publishedAt + (0.5 + rand() * 2) * RUSH_H)
+  const loadTo = loadFrom + pick([1, 2, 3], rand) * RUSH_H
+  const span = RUSH_SHARE[1] - RUSH_SHARE[0]
+  const share = RUSH_SHARE[0] + rand() * span
+  const k = (share - RUSH_SHARE[0]) / span
+  const lifeMs = (60 - 30 * k - 10 * rand()) * 60_000
+  return { loadFrom, loadTo, share, expiresAt: Math.min(publishedAt + lifeMs, loadTo - 30 * 60_000) }
+}
+
+/** Dopłata za pilność w zł (zaokrąglona do 10 zł, co najmniej 50 zł). */
+export const rushBonus = (price: number, share: number) => Math.max(50, Math.round((price * share) / 10) * 10)

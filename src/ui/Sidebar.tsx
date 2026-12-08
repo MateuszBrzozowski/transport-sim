@@ -54,8 +54,9 @@ function OfferInfo({ o, now }: { o: Offer; now: number }) {
       <dd>
         <strong>{fmtMoney(o.price)}</strong>{' '}
         <span className="muted">
-          ({isFlatPrice(o) ? 'minimalna za kurs' : `≈ ${fmtRate(o.price / o.estKm)}`}, dojazd do A niepłatny)
+          ({isFlatPrice(o) && !o.rush ? 'minimalna za kurs' : `≈ ${fmtRate(o.price / o.estKm)}`}, dojazd do A niepłatny)
         </span>
+        {o.rush ? <div className="rush">Pilne: w tym dopłata {fmtMoney(o.rush)} za ładunek od ręki</div> : null}
       </dd>
       <dt>Towar</dt>
       <dd>{cargoText(o)}</dd>

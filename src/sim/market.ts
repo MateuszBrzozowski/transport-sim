@@ -3,7 +3,7 @@ import { adById } from './ads'
 import { cargoOf } from './cargo'
 import { haversineM } from './geo'
 import { type LoadTier, offerPrice } from './money'
-import { ROAD_FACTOR, ceilHour, intoWorkHours, pick, pickDestination, pointIn, stop, townWeight } from './offerGen'
+import { ROAD_FACTOR, ceilHour, intoWorkHours, pick, pickDestination, pointIn, rushBonus, rushHourFactor, rushTerms, stop, townWeight } from './offerGen'
 import { hashSeed, mulberry32, poisson, weightedPick } from './rng'
 import type { Offer, Reach } from './types'
 
@@ -50,7 +50,7 @@ const SEGMENT_REACH: Record<LoadTier, [number, number, number]> = {
 const SEGMENT_HANDLING_MIN: Record<LoadTier, number[]> = { van: [15, 20, 30], rigid: [20, 30, 45], full: [30, 45, 60] }
 const SEGMENTS = Object.keys(SEGMENT_SHARE) as LoadTier[]
 
-export function makeOffer(id: string, no: number, publishedAt: number, rand: () => number, towns: Town[] = TOWNS): Offer {
+export function makeOffer(id: string, no: number, publishedAt: number, rand: () => number, towns: Town[] = TOWNS, rush = false): Offer {
   const segment = weightedPick(SEGMENTS, SEGMENTS.map((s) => SEGMENT_SHARE[s]), rand)
   let reach = weightedPick<Reach>(['local', 'regional', 'national'], SEGMENT_REACH[segment], rand)
   const a = weightedPick(towns, towns.map(townWeight), rand)
@@ -72,24 +72,36 @@ export function makeOffer(id: string, no: number, publishedAt: number, rand: () 
   const loadS = pick(SEGMENT_HANDLING_MIN[segment], rand) * 60
   const unloadS = pick(SEGMENT_HANDLING_MIN[segment], rand) * 60
 
-  // Zwykle na dziś lub jutro, czasem 2–3 dni naprzód.
-  const r = rand()
-  const leadH = r < 0.35 ? 1 + rand() * 4 : r < 0.8 ? 5 + rand() * 23 : 28 + rand() * 44
-  const loadFrom = intoWorkHours(ceilHour(publishedAt + leadH * H), rand)
-  const loadTo = loadFrom + pick([2, 3, 4, 6, 8], rand) * H
   const driveH = estKm / 55 + (loadS + unloadS) / 3600
-  const deliverBy = ceilHour(loadTo + (driveH + pick([1, 2, 4, 6, 12], rand)) * H)
+  let loadFrom: number, loadTo: number, deliverBy: number, price: number, expiresAt: number
+  let bonus = 0
+  if (rush) {
+    // Ładunek od ręki: załadunek za chwilę, krótki termin, dopłata za pilność.
+    const t = rushTerms(publishedAt, rand)
+    ;({ loadFrom, loadTo, expiresAt } = t)
+    deliverBy = ceilHour(loadTo + (driveH + pick([1, 2, 4], rand)) * H)
+    const base = offerPrice({ weightKg, pallets, bodies: cargo.bodies, estKm }, rand() * 2 - 1)
+    bonus = rushBonus(base, t.share)
+    price = base + bonus
+  } else {
+    // Zwykle na dziś lub jutro, czasem 2–3 dni naprzód.
+    const r = rand()
+    const leadH = r < 0.35 ? 1 + rand() * 4 : r < 0.8 ? 5 + rand() * 23 : 28 + rand() * 44
+    loadFrom = intoWorkHours(ceilHour(publishedAt + leadH * H), rand)
+    loadTo = loadFrom + pick([2, 3, 4, 6, 8], rand) * H
+    deliverBy = ceilHour(loadTo + (driveH + pick([1, 2, 4, 6, 12], rand)) * H)
 
-  // Stawka ±15% wokół rynkowej; lepsze oferty szybciej „bierze ktoś inny”.
-  const noise = rand() * 2 - 1
-  const price = offerPrice({ weightKg, pallets, bodies: cargo.bodies, estKm }, noise)
-  const lifeFactor = 1 - noise * 0.4
+    // Stawka ±15% wokół rynkowej; lepsze oferty szybciej „bierze ktoś inny”.
+    const noise = rand() * 2 - 1
+    price = offerPrice({ weightKg, pallets, bodies: cargo.bodies, estKm }, noise)
+    const lifeFactor = 1 - noise * 0.4
 
-  // Większość ofert schodzi z rynku szybko, nieliczne wiszą długo. Oferta z odległym
-  // załadunkiem może wisieć dłużej (np. wystawiona wieczorem na rano wisi całą noc).
-  const lastMoment = Math.min(publishedAt + MAX_LIFE_MS, loadTo - 30 * 60_000)
-  const lifeMs = 20 * 60_000 + rand() ** 2 * lifeFactor * Math.max(0, lastMoment - publishedAt - 20 * 60_000)
-  const expiresAt = Math.min(publishedAt + lifeMs, lastMoment)
+    // Większość ofert schodzi z rynku szybko, nieliczne wiszą długo. Oferta z odległym
+    // załadunkiem może wisieć dłużej (np. wystawiona wieczorem na rano wisi całą noc).
+    const lastMoment = Math.min(publishedAt + MAX_LIFE_MS, loadTo - 30 * 60_000)
+    const lifeMs = 20 * 60_000 + rand() ** 2 * lifeFactor * Math.max(0, lastMoment - publishedAt - 20 * 60_000)
+    expiresAt = Math.min(publishedAt + lifeMs, lastMoment)
+  }
 
   return {
     id,
@@ -110,8 +122,12 @@ export function makeOffer(id: string, no: number, publishedAt: number, rand: () 
     deliverBy,
     publishedAt,
     expiresAt,
+    ...(bonus ? { rush: bonus } : {}),
   }
 }
+
+/** Pilne oferty (ładunek od ręki) w szczycie: ok. 4% giełdy, ok. 350 na dobę w całym kraju (w nocy też). */
+const RUSH_PER_SLOT = 2
 
 /** Oferty opublikowane w odcinku `slot` (czas od `slot * SLOT_MS`). */
 export function slotOffers(seed: number, slot: number, towns: Town[] = TOWNS): Offer[] {
@@ -122,6 +138,14 @@ export function slotOffers(seed: number, slot: number, towns: Town[] = TOWNS): O
   for (let i = 0; i < n; i++) {
     const publishedAt = start + Math.floor(rand() * SLOT_MS)
     offers.push(makeOffer(`${slot}-${i}`, (slot * MAX_PER_SLOT + i) % 100_000, publishedAt, rand, towns))
+  }
+  // Pilne: o każdej porze, osobny strumień losowań, żeby nie ruszać zwykłych ofert. Numery jak zwykłe (zakres giełdy).
+  const d = new Date(start)
+  const rr = mulberry32(hashSeed(seed ^ 0x7a5c, slot))
+  const m = Math.min(16, poisson(RUSH_PER_SLOT * rushHourFactor(HOUR_FACTOR[d.getHours()]) * DAY_FACTOR[d.getDay()], rr))
+  for (let i = 0; i < m; i++) {
+    const publishedAt = start + Math.floor(rr() * SLOT_MS)
+    offers.push(makeOffer(`${slot}-r${i}`, (slot * MAX_PER_SLOT + n + i) % 100_000, publishedAt, rr, towns, true))
   }
   return offers
 }

@@ -313,6 +313,7 @@ button.job-more:hover { color: var(--accent-text); background: none; }
 .topbar .balance.negative { color: #fca5a5; }
 .money-plus { color: var(--st-free); }
 .money-minus { color: var(--danger-text); }
+.rush { color: var(--st-free); font-weight: 600; }
 .fin-summary { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); }
 .fin-summary div { display: flex; flex-direction: column; }
 .fin-summary span { font-size: 12px; color: var(--muted); }

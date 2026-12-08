@@ -47,6 +47,8 @@ describe('giełda', () => {
       expect(o.loadFrom).toBeGreaterThan(o.publishedAt)
       expect(o.loadTo).toBeGreaterThan(o.loadFrom)
       expect(o.deliverBy).toBeGreaterThan(o.loadTo)
+      // Zwykłe ładują w godzinach 6–18; pilne (ładunek od ręki) o każdej porze.
+      if (o.rush) continue
       const h = new Date(o.loadFrom).getHours()
       expect(h).toBeGreaterThanOrEqual(6)
       expect(h).toBeLessThan(18)
@@ -94,5 +96,22 @@ describe('giełda', () => {
     expect(vans.length / offers.length).toBeGreaterThan(0.2)
     // Drobne ładunki jeżdżą głównie blisko.
     expect(vans.filter((o) => o.reach === 'national').length / vans.length).toBeLessThan(0.25)
+  })
+})
+
+describe('pilne oferty na giełdzie', () => {
+  const slots = Array.from({ length: (24 * H) / SLOT_MS }, (_, i) => Math.floor(tue(0) / SLOT_MS) + i)
+  it('kilka procent giełdy, o każdej porze, załadunek od ręki, krótko wiszą, dopłata w stawce', () => {
+    const all = slots.flatMap((s) => slotOffers(31, s))
+    const rush = all.filter((o) => o.rush)
+    expect(rush.length / all.length).toBeGreaterThan(0.01)
+    expect(rush.length / all.length).toBeLessThan(0.1)
+    for (const o of rush) {
+      expect(o.loadFrom - o.publishedAt).toBeLessThanOrEqual(2.75 * H)
+      expect(o.expiresAt - o.publishedAt).toBeLessThanOrEqual(H)
+      expect(o.rush!).toBeGreaterThanOrEqual(50)
+      expect(o.rush!).toBeLessThan(o.price)
+      expect(offerById(31, o.id)).toEqual(o)
+    }
   })
 })

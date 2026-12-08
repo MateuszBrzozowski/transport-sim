@@ -100,6 +100,21 @@ więc przydział i kolejka działają tak samo. Id zaczyna się od „a”, nume
 - dłuższy załadunek przy przeprowadzkach (wnoszenie);
 - stawka 90% stawki giełdowej (szacunek, do strojenia).
 
+### Pilne zlecenia (ładunek od ręki), ustalenia 2026-12-08
+
+Nagroda dla gracza, który gra na bieżąco, bez odbierania czegokolwiek temu, kto planuje dzień z wyprzedzeniem i wychodzi.
+- załadunek za 0,5–2,5 h, okno 1–3 h; wiszą 20–60 min (im wyższa dopłata, tym krócej), więc nie da się ich zaplanować
+  dzień wcześniej;
+- **o każdej porze:** gracz może zacząć grać o 19, 23 czy 5 rano; w nocy rzadziej (nie mniej niż 40% szczytu), ładunek też w nocy;
+- dopłata za pilność 10–40% stawki (co najmniej 50 zł), wliczona w stawkę (`Offer.rush`); w listach przy stawce „↑ dopłata”;
+- **bez powiadomień:** gracz sam przegląda listę;
+- ogłoszenia: **każdy pojazd ma własny strumień** (ok. 15 na dobę) tam, gdzie będzie wolny (koniec kolejki), także w bazie:
+  3 busy w bazie dają 3 razy więcej pilnych niż jeden; 80% pasuje do klasy pojazdu (bus / solówka), ciągnik: losowo;
+  w warstwie „cały kraj” ich nie ma. Przy 3 busach w bazie naraz widać zwykle 0–3;
+- giełda: ok. 4% ofert, ok. 330 na dobę w całym kraju;
+- generowane osobnym strumieniem losowań, więc zwykłe oferty i ogłoszenia się nie zmieniły;
+- model ekonomii (`npm run economy`) ich jeszcze nie uwzględnia.
+
 ## Model ekonomii
 
 `npm run economy` (`scripts/economy.ts`, wynik w `scripts/economy.out.txt`): jeden pojazd przez 28 dni z bazy w Łodzi,

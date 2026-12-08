@@ -180,6 +180,8 @@ export interface Offer {
   source?: 'ads'
   /** Kto daje ogłoszenie (tylko ogłoszenia), np. „Osoba prywatna”. */
   poster?: string
+  /** Pilne zlecenie (ładunek od ręki): dopłata za pilność w zł, już wliczona w `price`. */
+  rush?: number
 }
 
 /**

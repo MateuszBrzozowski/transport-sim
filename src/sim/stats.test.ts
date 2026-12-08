@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LedgerEntry } from './money'
-import { addDelivered, addToDaily, changePct, dayKey, periodStats, periods } from './stats'
+import { addDelivered, addToDaily, changePct, dayKey, gameDay, periodStats, periods } from './stats'
 
 const at = (d: number, h = 12, m = 0) => new Date(2026, 11, d, h, m).getTime()
 const e = (t: number, amount: number, kind: LedgerEntry['kind']): LedgerEntry => ({ at: t, amount, kind, text: '' })
@@ -62,5 +62,19 @@ describe('okresy', () => {
     expect(changePct(150, 100)).toBe(50)
     expect(changePct(-50, -100)).toBe(50)
     expect(changePct(10, 0)).toBe(null)
+  })
+})
+
+describe('dzień gry', () => {
+  it('dzień założenia to 1, nowy dzień od północy', () => {
+    expect(gameDay(at(8, 23, 50), at(8, 23, 59))).toBe(1)
+    expect(gameDay(at(8, 23, 50), at(9, 0, 1))).toBe(2)
+    expect(gameDay(at(1, 6), at(15, 5))).toBe(15)
+  })
+
+  it('zmiana czasu nie przesuwa licznika', () => {
+    const t = (m: number, d: number) => new Date(2026, m, d, 12).getTime()
+    expect(gameDay(t(2, 28), t(2, 30))).toBe(3)
+    expect(gameDay(t(9, 24), t(9, 26))).toBe(3)
   })
 })

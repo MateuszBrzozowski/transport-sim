@@ -11,13 +11,13 @@ import { acceptOffer, cancelTerms, findJob, planLateness } from '../sim/contract
 import { type BankLevel, bankLevel, bankTier, companyStats, leaseClass, LEASE_CLASS_NAMES, leaseLimit, leaseRefusal, marketFee, marketRequirements, reqMet } from '../sim/company'
 import { type CandidateMarket, activeCandidates, canDrive, hireCandidate, NIGHT_AWAY, startingDrivers } from '../sim/drivers'
 import { type Hos, withTacho } from '../sim/hos'
-import { atBaseAt, buildPhases, cutQueue, firstDrive, hosAt, isLoaded, jobDepartsAt, jobEndsAt, jobEndsAtBase, phaseEndPos, queueEnd } from '../sim/job'
+import { atBaseAt, baseArrivalAt, buildPhases, cutQueue, firstDrive, hosAt, isLoaded, jobDepartsAt, jobEndsAt, jobEndsAtBase, phaseEndPos, queueEnd } from '../sim/job'
 import { type LedgerEntry, cancelPenalty, fixedCharges, jobFuel, jobLatePenalty } from '../sim/money'
 import { DELIVERY_MS, type Delivery, type Payment, type Unit, fleetCharges, leasePayoff, nextSideNo, purchase, saleTerms, unitCosts } from '../sim/ownership'
 import { isOnMarket, offerById } from '../sim/market'
 import { useMarketFilters } from './market'
 import { type DailyTotals, addDelivered, addToDaily } from '../sim/stats'
-import { approachNeeds, firstMovable, orderPhases, rebuildQueue, stayRoute } from '../sim/queue'
+import { BASE_REST, approachNeeds, firstMovable, orderPhases, rebuildQueue, stayRoute } from '../sim/queue'
 import type { Driver, GameEvent, Job, LngLat, Offer, Order, Place, Route, Trailer, Vehicle } from '../sim/types'
 import { capacityOf, cannotCarry, coupleTrailer, isIdleTractor, isTrailerFree, routeFor, samePlace, hasTacho, swapTrailer, vehicleModel } from '../sim/vehicles'
 
@@ -165,6 +165,8 @@ interface GameState {
   moveJob(vehicleId: string, jobIndex: number, delta: number): Promise<void>
   /** Wyjazd niezaczętego zlecenia z kolejki: od razu albo tak, żeby zdążyć (pojazd stoi tam, gdzie skończył poprzednie). */
   setJobDepart(vehicleId: string, jobIndex: number, onTime: boolean): Promise<void>
+  /** Powrót do bazy: z odpoczynkiem dobowym w bazie albo bez (dalsza kolejka przeliczy się od nowa). */
+  setJobRest(vehicleId: string, jobIndex: number, rest: boolean): Promise<void>
   /** Zatrudnia kandydata z rynku (na razie bez pojazdu). */
   hireDriver(candidateId: string): void
   /** Zwalnia kierowcę; pojazd musi stać w bazie bez zadań. */
@@ -496,7 +498,9 @@ export const useGame = create<GameState>()(
       const cutVehicleQueue = (v: Vehicle, jobIndex: number, now: number, mainOrderId: string | null, quiet = false) => {
         // Przerwana jazda: paliwo za przejechaną część.
         const started = v.jobs[jobIndex] && now >= jobDepartsAt(v.jobs[jobIndex]) ? v.jobs[jobIndex] : null
-        const fuel = started && fuelEntry(v, started, now, now)
+        // Powrót przerwany w czasie odpoczynku w bazie: paliwo zaksięgowano już przy dojeździe.
+        const arrived = started && baseArrivalAt(started)
+        const fuel = started && !(arrived && now >= arrived) && fuelEntry(v, started, now, now)
         if (fuel) book(fuel)
         foldHos(v, now)
         const { vehicle, releasedOrderIds } = cutQueue(v, jobIndex, now, placeName)
@@ -740,7 +744,8 @@ export const useGame = create<GameState>()(
           set({
             vehicles: get().vehicles.map((x) => (x.id === v.id ? { ...x, jobs: [...x.jobs, job] } : x)),
             orders: get().orders.map((o) => (o.id === order.id ? { ...o, status: 'assigned', vehicleId: v.id } : o)),
-            selection: { kind: 'order', id: order.id },
+            // Po przydziale pokazujemy pojazd (kolejka z nowym zadaniem), jak po wybraniu go z floty.
+            selection: { kind: 'vehicle', id: v.id },
             plan: null,
           })
           log({
@@ -795,11 +800,13 @@ export const useGame = create<GameState>()(
           const now = nowInGame()
           const again = queueEnd(current, now)
           if (again.atBase || again.pos !== from.pos) return
+          // Domyślnie kierowca odpoczywa w bazie (sen / odpoczynek dobowy), zanim ruszy do następnego zadania.
           const job: Job = {
             kind: 'return',
             orderId: null,
             endPlaceName: get().base.name,
-            phases: buildPhases(again.at, again.pos, [{ kind: 'drive', label: 'Powrót do bazy', route: routeFor(current, route) }], hosFor(current, again.at)),
+            restAtEnd: true,
+            phases: buildPhases(again.at, again.pos, [{ kind: 'drive', label: 'Powrót do bazy', route: routeFor(current, route) }, BASE_REST], hosFor(current, again.at)),
           }
           set({ vehicles: get().vehicles.map((x) => (x.id === vehicleId ? { ...x, jobs: [...x.jobs, job] } : x)) })
           log({ at: now, text: `${v.name}: powrót do bazy${current.jobs.length ? ' (po zakończeniu kolejki)' : ''}` })
@@ -878,6 +885,19 @@ export const useGame = create<GameState>()(
               return onTime ? { ...rest, departOnTime: true } : rest
             })
           }, `zlecenie #${no}: wyjazd ${onTime ? 'tak, żeby zdążyć' : 'od razu'}`)
+        },
+
+        setJobRest: async (vehicleId, jobIndex, rest) => {
+          const job = findVehicle(vehicleId)?.jobs[jobIndex]
+          if (!job || job.kind !== 'return' || !!job.restAtEnd === rest) return
+          await retimeTail(vehicleId, (old, keep) => {
+            if (jobIndex < keep) return null
+            return old.map((j, i) => {
+              if (i !== jobIndex - keep) return j
+              const { restAtEnd: _, ...other } = j
+              return rest ? { ...other, restAtEnd: true } : other
+            })
+          }, `powrót do bazy: ${rest ? 'z odpoczynkiem w bazie' : 'bez odpoczynku w bazie'}`)
         },
 
         hireDriver: (candidateId) => {
@@ -1047,9 +1067,17 @@ export const useGame = create<GameState>()(
             while (v.jobs.length > 0) {
               const job = v.jobs[0]
               let logged = v.loggedPhase
+              const arrival = baseArrivalAt(job)
               while (logged + 1 < job.phases.length && job.phases[logged + 1].startAt <= now) {
                 logged++
-                added.push({ at: job.phases[logged].startAt, text: `${v.name}: ${job.phases[logged].label}` })
+                const p = job.phases[logged]
+                if (p.startAt === arrival && logged === job.phases.length - 1) {
+                  // Powrót z odpoczynkiem: najpierw dojazd do bazy (zdarzenie i paliwo), potem odpoczynek.
+                  added.push({ at: p.startAt, text: `${v.name}: w bazie` })
+                  const fuel = fuelEntry(v, job, p.startAt)
+                  if (fuel) entries.push(fuel)
+                }
+                added.push({ at: p.startAt, text: `${v.name}: ${p.label}` })
               }
               if (logged !== v.loggedPhase) v = { ...v, loggedPhase: logged }
               const end = jobEndsAt(job)
@@ -1058,7 +1086,7 @@ export const useGame = create<GameState>()(
               // Zadanie zakończone: pojazd staje na końcu trasy, zaczyna kolejne z kolejki.
               const rest = v.jobs.slice(1)
               drivers = drivers.map((d) => (d.vehicleId === v.id ? { ...d, hos: hosAt(d.hos, [job], end) } : d))
-              const fuel = fuelEntry(v, job, end)
+              const fuel = arrival === null && fuelEntry(v, job, end)
               if (fuel) entries.push(fuel)
               if (job.kind === 'order' && job.orderId) {
                 const order = orders.find((o) => o.id === job.orderId)
@@ -1081,7 +1109,7 @@ export const useGame = create<GameState>()(
                 added.push({ at: end, important: true, warn: late.delivery, text })
                 if (!rest.length) notices.push(notify(text, 'ok', { kind: 'vehicle', id: v.id }))
               } else if (job.kind === 'return') {
-                added.push({ at: end, text: `${v.name}: w bazie` })
+                added.push({ at: end, text: `${v.name}: ${arrival === null ? 'w bazie' : 'koniec odpoczynku w bazie'}` })
               }
               const spot = { pos: phaseEndPos(job.phases[job.phases.length - 1]), atBase: jobEndsAtBase(job), locName: job.endPlaceName }
               v = { ...v, jobs: rest, loggedPhase: -1, ...spot }

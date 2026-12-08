@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildPhases, jobDepartsAt, jobEndsAt, jobStartsAt, queueEnd } from './job'
-import { NIGHT_REST, advance, freshHos, withTacho } from './hos'
-import { ARRIVE_EARLY_MS, type OrderTimes, approachNeeds, firstMovable, orderLegs, orderPhases, rebuildQueue, stayRoute } from './queue'
+import { DAILY_REST, NIGHT_REST, advance, freshHos, withTacho } from './hos'
+import { ARRIVE_EARLY_MS, type OrderTimes, approachNeeds, firstMovable, orderLegs, orderPhases, rebuildQueue, retimeJob, stayRoute } from './queue'
 import type { Job, LngLat, Route, Vehicle } from './types'
 
 const line = (from: LngLat, to: LngLat, durationS: number): Route => ({
@@ -201,6 +201,22 @@ describe('wyjazd na czas', () => {
     expect(drive.rests ?? []).toEqual([])
     expect(drive.endAt).toBeLessThanOrEqual(order.loadFrom)
   })
+  it('na czas, powrót wieczorem, okno o świcie, którego nie da się zdążyć: śpi w bazie, nie pod załadunkiem', () => {
+    // Dzień pracy od T (do T+15 h przy skróconym odpoczynku), powrót do bazy o T+13 h 07 min. Załadunek 5 min dalej od T+22 h:
+    // wyjazd od razu = 8 h 46 min czekania pod klientem i dosypianie przed załadunkiem; lepiej 9 h w bazie i wyjazd rano.
+    const evening = T + 13 * H + 7 * 60_000
+    const h = { ...freshHos(T), at: evening, restMs: 0, dayStart: T, dayDriveMs: 8 * H, contDriveMs: 30 * 60_000 }
+    const near = road([0, 0], [0, 1], 5 / 60)
+    const order = { ...o, loadFrom: T + 22 * H }
+    const direct = orderPhases(evening, [0, 0], order, near, aToB, h, false)
+    const p = orderPhases(evening, [0, 0], order, near, aToB, h, true)
+    const job = { kind: 'order' as const, orderId: 'o', endPlaceName: 'B', phases: p }
+    const loadAt = (ph: typeof p) => ph.find((x) => x.kind === 'load')!.startAt
+    expect(jobDepartsAt(job)).toBeGreaterThanOrEqual(evening + 9 * H)
+    expect(p.some((x) => x.kind === 'rest')).toBe(false)
+    expect(loadAt(p)).toBeLessThanOrEqual(loadAt(direct))
+  })
+
   it('na czas, gdy kierowca śpi od kilku godzin: przespany czas się liczy, wyjazd pod okno, nie 9 h od teraz', () => {
     // Bus: dzień pracy od T (15 h jazdy), sen od T+15 h. Jest T+19,9 h (śpi 4,9 h, wyspany od T+24 h); załadunek 8 min drogi dalej od T+25,25 h.
     let h = advance(withTacho(freshHos(T), false), 15 * H, 'drive')
@@ -219,5 +235,16 @@ describe('wyjazd na czas', () => {
     const direct = orderPhases(now, [0, 0], order, near, aToB, h, false)
     const d = direct.find((x) => x.kind === 'drive')!
     expect(d.kind === 'drive' && d.rests).toEqual([{ atS: 0, ms: NIGHT_REST - 4.9 * H, kind: 'daily' }])
+  })
+})
+
+describe('powrót do bazy przy układaniu kolejki', () => {
+  it('z odpoczynkiem w bazie następne zadanie zaczyna się po nim, bez: zaraz po dojeździe', () => {
+    const home = line(P.b1, P.start, 100)
+    const ret = (rest: boolean): Job => ({ kind: 'return', orderId: null, endPlaceName: 'Baza', ...(rest && { restAtEnd: true }), phases: buildPhases(s(0), P.b1, [{ kind: 'drive', label: 'Powrót do bazy', route: home }]) })
+    const withRest = retimeJob(ret(true), s(0), home, null)
+    expect(withRest.phases.map((p) => p.kind)).toEqual(['drive', 'rest'])
+    expect(jobEndsAt(withRest)).toBe(s(100) + DAILY_REST)
+    expect(retimeJob(ret(false), s(0), home, null).phases.map((p) => p.kind)).toEqual(['drive'])
   })
 })

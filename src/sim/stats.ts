@@ -23,6 +23,16 @@ export function dayKey(at: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+/** Który to dzień gry: dzień założenia firmy to 1, każda północ dodaje jeden (dni kalendarzowe). */
+export function gameDay(foundedAt: number, now: number): number {
+  const midnight = (t: number) => {
+    const d = new Date(t)
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  }
+  // Zaokrąglenie: doba przy zmianie czasu ma 23 albo 25 h.
+  return Math.max(1, Math.round((midnight(now) - midnight(foundedAt)) / 86_400_000) + 1)
+}
+
 /** Dopisuje operacje do sum dziennych (nowy obiekt). */
 export function addToDaily(daily: DailyTotals, entries: LedgerEntry[]): DailyTotals {
   if (!entries.length) return daily

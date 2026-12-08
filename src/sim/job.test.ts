@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildPhases, cutQueue, isLoaded, jobEndsAt, phaseIndexAt, queueEnd, vehicleView } from './job'
+import { atBaseAt, baseArrivalAt, buildPhases, cutQueue, isLoaded, jobEndsAt, phaseIndexAt, queueEnd, vehicleView } from './job'
+import { DAILY_REST, NIGHT_REST, freshHos, withTacho } from './hos'
 import type { Job, Route, Vehicle } from './types'
 
 const line = (from: [number, number], to: [number, number], durationS: number): Route => ({
@@ -138,5 +139,46 @@ describe('kolejka zadań', () => {
   it('towar jest załadowany od początku załadunku', () => {
     expect(isLoaded(job, s(99))).toBe(false)
     expect(isLoaded(job, s(100))).toBe(true)
+  })
+})
+
+describe('powrót do bazy z odpoczynkiem', () => {
+  const home = line([1, 1], [0, 0], 600)
+  const H = 3_600_000
+
+  it('odpoczynek w bazie po dojeździe: bus śpi 9 h, ciężarówka bez stanu pracy 11 h', () => {
+    const bus = withTacho(freshHos(T0), false)
+    const p = buildPhases(T0, [1, 1], [{ kind: 'drive', label: 'Powrót do bazy', route: home }, { kind: 'rest', label: 'w bazie' }], bus)
+    expect(p[1]).toMatchObject({ kind: 'rest', rest: 'daily', label: 'Odpoczynek w bazie', pos: [0, 0], startAt: s(600), endAt: s(600) + NIGHT_REST })
+    const q = buildPhases(T0, [1, 1], [{ kind: 'drive', label: 'Powrót do bazy', route: home }, { kind: 'rest', label: 'w bazie' }])
+    expect(q[1].endAt - q[1].startAt).toBe(DAILY_REST)
+  })
+
+  it('zdjęcie powrotu w czasie odpoczynku: pojazd zostaje w bazie', () => {
+    const ret: Job = {
+      kind: 'return',
+      orderId: null,
+      endPlaceName: 'Baza',
+      restAtEnd: true,
+      phases: buildPhases(T0, [1, 1], [{ kind: 'drive', label: 'Powrót do bazy', route: home }, { kind: 'rest', label: 'w bazie' }]),
+    }
+    const v = { ...truck, jobs: [ret] }
+    expect(cutQueue(v, 0, s(600) + H, () => 'X').vehicle).toMatchObject({ atBase: true, pos: [0, 0], jobs: [] })
+    expect(cutQueue(v, 0, s(300), () => 'X').vehicle.atBase).toBe(false)
+  })
+
+  it('w czasie odpoczynku pojazd jest w bazie (bez diety za noc), w czasie jazdy nie', () => {
+    const ret: Job = {
+      kind: 'return',
+      orderId: null,
+      endPlaceName: 'Baza',
+      restAtEnd: true,
+      phases: buildPhases(T0, [1, 1], [{ kind: 'drive', label: 'Powrót do bazy', route: home }, { kind: 'rest', label: 'w bazie' }]),
+    }
+    const v = { ...truck, atBase: false, jobs: [ret] }
+    expect(baseArrivalAt(ret)).toBe(s(600))
+    expect(atBaseAt(v, s(300))).toBe(false)
+    expect(atBaseAt(v, s(600) + H)).toBe(true)
+    expect(baseArrivalAt({ ...ret, phases: ret.phases.slice(0, 1) })).toBe(null)
   })
 })

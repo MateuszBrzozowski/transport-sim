@@ -60,6 +60,8 @@ export interface Job {
   endAtBase?: boolean
   /** Zlecenie: wyjazd tak, żeby zdążyć na okno załadunku (zamiast od razu). */
   departOnTime?: boolean
+  /** Powrót do bazy: po dojeździe kierowca robi w bazie pełny odpoczynek dobowy (sen), dopiero potem następne zadanie. */
+  restAtEnd?: boolean
 }
 
 /** Leasing: wpłata własna, rata miesięczna, wykup na koniec umowy. Kwoty w zł. */

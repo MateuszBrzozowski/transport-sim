@@ -60,13 +60,16 @@ export function orderPhases(
     depart -= over
   }
   // 2. Nie wyszło, bo postój przed wyjazdem byłby za krótki na odpoczynek kierowcy (np. powrót wieczorem, załadunek o świcie):
-  // kierowca odpoczywa na miejscu startu i rusza zaraz po odpoczynku, jeśli i tak zdąży na okno (albo nie później niż od razu).
+  // kierowca odpoczywa na miejscu startu i rusza zaraz po odpoczynku, jeśli i tak zdąży na okno albo zacznie załadunek
+  // nie później niż przy wyjeździe od razu (wtedy dosypiałby pod załadunkiem, a lepiej w bazie).
+  const loadAt = (phases: Phase[]) => phases.find((p) => p.kind === 'load')?.startAt ?? Infinity
+  const directLoad = loadAt(direct)
   const rests = (hos?.noTacho ? [NIGHT_REST, lead] : [DAILY_REST, REDUCED_REST, lead]).filter((ms) => ms > 0).sort((a, b) => b - a)
   for (const ms of rests) {
     const phases = departAt(startAt + ms)
     const drive = firstDrive({ phases })
     if (drive.rests?.[0]?.atS === 0) continue
-    if (drive.endAt <= Math.max(o.loadFrom, directDrive.endAt)) return phases
+    if (drive.endAt <= Math.max(o.loadFrom, directDrive.endAt) || loadAt(phases) <= directLoad) return phases
   }
   return direct
 }
@@ -140,8 +143,13 @@ export function retimeJob(job: Job, startAt: number, approach: Route, order: Ord
     if (!order) throw new Error('Brak zlecenia dla zadania')
     return { ...job, phases: orderPhases(startAt, start, order, approach, transportRoute(job), hos, !!job.departOnTime) }
   }
-  return { ...job, phases: buildPhases(startAt, start, [{ kind: 'drive', label: firstDrive(job).label, route: approach }], hos) }
+  const legs: Leg[] = [{ kind: 'drive', label: firstDrive(job).label, route: approach }]
+  if (job.kind === 'return' && job.restAtEnd) legs.push(BASE_REST)
+  return { ...job, phases: buildPhases(startAt, start, legs, hos) }
 }
+
+/** Odpoczynek w bazie na końcu powrotu (`Job.restAtEnd`). */
+export const BASE_REST: Leg = { kind: 'rest', label: 'w bazie' }
 
 /**
  * Kolejka pojazdu: pierwsze `keep` zadań bez zmian, potem `tail` ułożone od nowa jedno po drugim.

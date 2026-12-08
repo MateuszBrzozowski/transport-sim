@@ -1,6 +1,6 @@
 import { type ReactNode, useState } from 'react'
 import { cancelTerms, findJob, lateness, orderStage, planLateness } from '../sim/contract'
-import { hosAt, jobDepartsAt, jobEndsAt, jobKey, queueEnd, vehicleView } from '../sim/job'
+import { firstDrive, hosAt, jobDepartsAt, jobEndsAt, jobKey, queueEnd, vehicleView } from '../sim/job'
 import { REACH_NAMES, isOnMarket, offerById } from '../sim/market'
 import { ARRIVE_EARLY_MS, firstMovable, orderPhases } from '../sim/queue'
 import type { Job, Offer, Order, Phase, Trailer, Vehicle } from '../sim/types'
@@ -566,6 +566,7 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
   const cancelJob = useGame((s) => s.cancelJob)
   const moveJob = useGame((s) => s.moveJob)
   const setJobDepart = useGame((s) => s.setJobDepart)
+  const setJobRest = useGame((s) => s.setJobRest)
   const focusJob = useGame((s) => s.focusJob)
   const focused = useGame((s) => (s.selection?.kind === 'vehicle' ? s.selection.job : undefined))
   // Rozwinięte karty: przetrwają przeliczenie kolejki (zlecenie po id). Ostatnio rozwinięta jest wyróżniona na mapie.
@@ -659,8 +660,14 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
                 )}
                 <span>
                   <small>{kind === 'base' ? 'w bazie' : 'koniec'}</small>
-                  {fmtWhen(jobEndsAt(j), now)}
+                  {fmtWhen(kind === 'base' ? firstDrive(j).endAt : jobEndsAt(j), now)}
                 </span>
+                {kind === 'base' && j.restAtEnd && (
+                  <span>
+                    <small>odpoczynek do</small>
+                    {fmtWhen(jobEndsAt(j), now)}
+                  </span>
+                )}
               </div>
               {late?.load && (
                 <p className="job-warn">
@@ -683,6 +690,13 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
                       na czas
                     </button>
                   </span>
+                ) : !started && j.kind === 'return' ? (
+                  <label
+                    className="job-rest"
+                    title="Po powrocie kierowca robi w bazie pełny odpoczynek dobowy (bus: sen 9 h) i dopiero potem rusza do następnego zadania"
+                  >
+                    <input type="checkbox" checked={!!j.restAtEnd} disabled={busy} onChange={(e) => void setJobRest(v.id, i, e.target.checked)} /> odpocznij w bazie
+                  </label>
                 ) : (
                   <span />
                 )}

@@ -43,6 +43,11 @@ Zastrzeżenie z prawdziwego świata: od 1.07.2026 busy 2,5–3,5 t w transporcie
 
 Pod tym jest rozwijana „Zasady w skrócie”. Panel widać u kierowcy i w panelu pojazdu.
 
+**Odpoczynek w bazie (2026-12-08).** Powrót do bazy ma przełącznik „odpocznij w bazie”, domyślnie włączony: po dojeździe kierowca
+robi w bazie pełny odpoczynek dobowy (bus: sen 9 h, ciężarówka 9 albo 11 h), a następne zadanie zaczyna się dopiero po nim.
+Wyłączenie przelicza dalszą kolejkę. Powrót zdjęty w trakcie odpoczynku zostawia pojazd w bazie. Każdy postój (czekanie,
+odpoczynek, dosypianie) liczy się do odpoczynku, więc kierowca, który już stoi, dosypia tylko brakujący czas.
+
 **Stan z czasu.** Przerwy w trakcie jazdy są zapisane w etapie (`rests`), więc pozycja pojazdu nadal jest funkcją czasu. Kierowca ma zapisany stan na pewną chwilę (`hos`). Na dowolny moment liczy go `hosAt(hos, zadania pojazdu, t)`, które bierze tylko to, co jest po zapisanej chwili, więc nic nie liczy się drugi raz. Stan zapisujemy po zakończeniu zadania i przed przycięciem kolejki.
 
 ## Pieniądze

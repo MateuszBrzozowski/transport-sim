@@ -1,3 +1,4 @@
+import { gameDay } from '../sim/stats'
 import { useGame, useGameNow } from '../store/game'
 import { fmtDateTime, fmtMoney, fmtWeekday } from './format'
 import { useTheme } from './theme'
@@ -15,6 +16,7 @@ export function TopBar() {
   const setSpeed = useGame((s) => s.setSpeed)
   const openSetup = useGame((s) => s.setSetupOpen)
   const balance = useGame((s) => s.balance)
+  const foundedAt = useGame((s) => s.foundedAt)
   const theme = useTheme((s) => s.theme)
   const toggleTheme = useTheme((s) => s.toggle)
 
@@ -23,6 +25,9 @@ export function TopBar() {
       <strong className="brand">Firma transportowa</strong>
       <span className={balance < 0 ? 'balance negative' : 'balance'} title="Saldo">
         {fmtMoney(balance)}
+      </span>
+      <span className="game-day" title={`Dzień gry, licząc od założenia firmy (${fmtDateTime(foundedAt)})`}>
+        Dzień {gameDay(foundedAt, now)}
       </span>
       <span className="clock">
         {fmtWeekday(now)} {fmtDateTime(now)}

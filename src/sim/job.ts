@@ -1,4 +1,4 @@
-import { type Activity, type Hos, REST_NAMES, type RestKind, advance, dutyEnd, idleUntil, planDrive, readyAt, restBeforeWork } from './hos'
+import { type Activity, DAILY_REST, type Hos, REST_NAMES, type RestKind, advance, dutyEnd, idleUntil, planDrive, readyAt, restBeforeWork, restLength } from './hos'
 import { bearingBetween, poseAt } from './movement'
 import type { DriveRest, Job, LngLat, Phase, Route, Vehicle } from './types'
 
@@ -7,6 +7,8 @@ export type Leg =
   | { kind: 'load' | 'unload'; label: string; durationS: number }
   /** Czekanie do chwili `until`; pomijane, gdy pojazd jest na miejscu później. `depart` = postój przed wyjazdem. */
   | { kind: 'wait'; label: string; until: number; depart?: boolean }
+  /** Pełny odpoczynek dobowy w miejscu (sen kierowcy busa), np. po powrocie do bazy; `label` to miejsce („w bazie”). */
+  | { kind: 'rest'; label: string }
 
 /**
  * Układa etapy jeden po drugim, zaczynając od `startAt`.
@@ -37,6 +39,12 @@ export function buildPhases(startAt: number, start: LngLat, legs: Leg[], hos: Ho
       phases.push({ kind: 'wait', label: leg.label, pos, startAt: t, endAt: leg.until, ...(leg.depart && { depart: true }) })
       t = leg.until
       if (h) h = idleUntil(h, t)
+    } else if (leg.kind === 'rest') {
+      const ms = h ? restLength(h, 'daily') : DAILY_REST
+      const label = `Odpoczynek ${leg.label}`
+      phases.push({ kind: 'rest', rest: 'daily', label, pos, startAt: t, endAt: t + ms })
+      t += ms
+      if (h) h = advance(h, ms, 'idle')
     } else {
       const workMs = leg.durationS * 1000
       const need = h && restBeforeWork(h, workMs)
@@ -178,6 +186,15 @@ export function isLoaded(job: Job, now: number): boolean {
 /** Czy pojazd po zadaniu stoi w bazie. */
 export const jobEndsAtBase = (job: Job) => job.kind === 'return' || !!job.endAtBase
 
+/**
+ * Powrót z odpoczynkiem w bazie (`restAtEnd`): chwila dojazdu do bazy, czyli początek odpoczynku; null bez odpoczynku.
+ * Od tej chwili pojazd stoi w bazie (zdarzenie „w bazie”, paliwo, bez diety za noc), choć zadanie trwa do końca odpoczynku.
+ */
+export function baseArrivalAt(job: Job): number | null {
+  const last = job.phases[job.phases.length - 1]
+  return job.kind === 'return' && last?.kind === 'rest' ? last.startAt : null
+}
+
 /** Gdzie i kiedy pojazd skończy wszystkie zadania z kolejki: stąd liczymy kolejne. */
 export interface QueueEnd {
   at: number
@@ -267,7 +284,8 @@ export function vehicleView(v: Vehicle, now: number): VehicleView {
 export function atBaseAt(v: Vehicle, t: number): boolean {
   const job = v.jobs.find((j) => t < jobEndsAt(j))
   if (!job) return v.jobs.length ? jobEndsAtBase(v.jobs[v.jobs.length - 1]) : v.atBase
-  if (t >= jobDepartsAt(job)) return false
+  const arrived = baseArrivalAt(job)
+  if (t >= jobDepartsAt(job)) return arrived !== null && t >= arrived
   const i = v.jobs.indexOf(job)
   return i === 0 ? v.atBase : jobEndsAtBase(v.jobs[i - 1])
 }
@@ -289,8 +307,10 @@ export function cutQueue(
   const startedJob = removed[0] && now >= jobDepartsAt(removed[0]) ? removed[0] : null
   if (!startedJob) return { vehicle: { ...v, jobs: kept }, releasedOrderIds }
   const pos = vehicleView({ ...v, jobs: [startedJob] }, now).pos
+  // Powrót przerwany w czasie odpoczynku w bazie (jazda już za nim): pojazd stoi w bazie.
+  const atBase = jobEndsAtBase(startedJob) && startedJob.phases.every((p) => p.kind !== 'drive' || now >= p.endAt)
   return {
-    vehicle: { ...v, jobs: kept, pos, atBase: false, locName: placeName(pos), loggedPhase: 0 },
+    vehicle: { ...v, jobs: kept, pos, atBase, locName: placeName(pos), loggedPhase: 0 },
     releasedOrderIds,
   }
 }

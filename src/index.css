@@ -68,6 +68,7 @@ button.ghost { border-color: transparent; background: transparent; color: var(--
 }
 .topbar .brand { margin-right: auto; }
 .topbar .clock { font-variant-numeric: tabular-nums; font-size: 16px; }
+.topbar .game-day { font-variant-numeric: tabular-nums; font-size: 16px; font-weight: 600; }
 .topbar .ghost { color: #9ca3af; }
 .topbar .ghost:hover { background: #374151; }
 .speeds { display: flex; gap: 4px; }
@@ -274,6 +275,7 @@ button.job-title:hover strong { text-decoration: underline; }
 .job-times small { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .job-warn { margin: 5px 0 0 27px !important; font-size: 12px; color: var(--danger-text); }
 .job-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 0 27px; min-height: 20px; }
+.job-rest { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); cursor: pointer; }
 .seg { display: inline-flex; align-items: center; gap: 0; font-size: 11px; }
 .seg > .muted { margin-right: 6px; }
 .seg button { font-size: 11px; padding: 1px 7px; border-radius: 0; line-height: 16px; }
@@ -328,6 +330,8 @@ button.link.town:hover { color: var(--accent-text); }
 /* Wyszukiwarka miejscowości z przełącznikiem A / B: jedna kontrolka */
 .filters .search-group { display: flex; align-items: stretch; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--input); }
 .filters .search-group input { border: 0; border-radius: 0; background: transparent; }
+/* Filtr ustawiony (inny niż domyślny): ramka w kolorze akcentu, bez zmiany tła. */
+.filters select.set, .filters input.set, .filters .search-group.set { border-color: var(--accent); }
 .filters .search-group input:focus { outline: none; }
 .filters .search-group:focus-within { border-color: var(--accent); }
 .filters .search-group button { border: 0; border-left: 1px solid var(--border); border-radius: 0; background: transparent; color: var(--muted); font-size: 12px; padding: 0 10px; }

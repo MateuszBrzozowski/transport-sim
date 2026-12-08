@@ -1,4 +1,4 @@
-import type { BankLevel } from './company'
+import type { BankLevel, Requirement } from './company'
 import { unloadPhase } from './job'
 import type { Vehicle } from './types'
 
@@ -70,3 +70,15 @@ export function dispatcherMissing(tier: DispatcherTier, delivered: number, bank:
   if (bank < tier.needs.bank) out.push(`poziom banku ${tier.needs.bank}`)
   return out
 }
+
+/** Wymagania poziomu z postępem (do pasków w Flota → Kierowcy); pomija te spełnione od startu. */
+export function dispatcherRequirements(tier: DispatcherTier, delivered: number, bank: BankLevel): Requirement[] {
+  const out: Requirement[] = []
+  if (tier.needs.delivered > 0) out.push({ label: 'Dostarczone zlecenia', have: delivered, need: tier.needs.delivered, unit: 'count' })
+  if (tier.needs.bank > 1) out.push({ label: 'Poziom banku', have: bank, need: tier.needs.bank, unit: 'count' })
+  return out
+}
+
+/** Poziomy, które firma może teraz zatrudnić. */
+export const availableLevels = (delivered: number, bank: BankLevel): DispatcherLevel[] =>
+  DISPATCHER_TIERS.filter((t) => dispatcherMissing(t, delivered, bank).length === 0).map((t) => t.level)

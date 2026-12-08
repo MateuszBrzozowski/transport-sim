@@ -465,7 +465,18 @@ details.rules ul { padding-left: 18px; margin: 4px 0; line-height: 1.45; }
 .row.free-now.active { background: var(--accent-soft); }
 .row.taken { border-left: 3px solid var(--b-amber); }
 
-/* Dyspozytor (Flota → Kierowcy) */
+/* Dyspozytor (Flota → Kierowcy): drabina poziomów */
 .dispatcher { margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
-.dispatcher .drivers-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.dispatcher .list li.row { align-items: flex-start; }
+.dispatcher-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.dispatcher-head .badge { margin-left: 8px; }
+.dispatcher-ladder { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin-top: 8px; }
+.dl-card { display: flex; flex-direction: column; gap: 2px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
+.dl-card.current { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.dl-card.open { border-color: var(--b-green); }
+.dl-card.locked { opacity: 0.75; border-style: dashed; }
+.dl-name { font-weight: 600; font-size: 13px; }
+.dl-slots { font-size: 24px; font-weight: 700; line-height: 1.1; margin-top: 4px; }
+.dl-action { margin-top: auto; padding-top: 6px; }
+.req-progress { margin-top: 2px; }
+.req-progress .limit-bar { margin: 2px 0 4px; height: 6px; }
+.req-progress.met { color: var(--b-green); }

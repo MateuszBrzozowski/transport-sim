@@ -10,7 +10,7 @@ import { type ClockState, gameTime, realtimeClock, withSpeed } from '../sim/cloc
 import { acceptOffer, cancelTerms, findJob, planLateness } from '../sim/contract'
 import { type BankLevel, bankLevel, bankTier, companyStats, leaseClass, LEASE_CLASS_NAMES, leaseLimit, leaseRefusal, marketFee, marketRequirements, reqMet } from '../sim/company'
 import { starterOver } from '../sim/ads'
-import { type Dispatcher, type DispatcherLevel, dispatcherMissing, dispatcherTier, queueRefusal } from '../sim/dispatcher'
+import { type Dispatcher, type DispatcherLevel, availableLevels, dispatcherMissing, dispatcherTier, queueRefusal } from '../sim/dispatcher'
 import { type CandidateMarket, activeCandidates, canDrive, hireCandidate, NIGHT_AWAY, startingDrivers } from '../sim/drivers'
 import { type Hos, withTacho } from '../sim/hos'
 import { atBaseAt, baseArrivalAt, buildPhases, cutQueue, firstDrive, hosAt, isLoaded, jobDepartsAt, jobEndsAt, jobEndsAtBase, phaseEndPos, queueEnd } from '../sim/job'
@@ -238,8 +238,12 @@ function startDispatcher(level: DispatcherLevel | undefined, now: number): Dispa
   return level ? { level, wageDay: dispatcherTier(level).wageDay, since: now, paidUntil: now } : null
 }
 
-/** Limit kolejki słownie: „2 zleceń”, „bez limitu”. */
-export const fmtSlots = (slots: number) => (slots === Infinity ? 'bez limitu' : `${slots} ${slots === 1 ? 'zlecenia' : 'zleceń'}`)
+/** Limit kolejki słownie: „1 zlecenie”, „2 zlecenia”, „5 zleceń”, „bez limitu”. */
+export function fmtSlots(slots: number): string {
+  if (slots === Infinity) return 'bez limitu'
+  const word = slots === 1 ? 'zlecenie' : slots % 10 >= 2 && slots % 10 <= 4 && (slots % 100 < 12 || slots % 100 > 14) ? 'zlecenia' : 'zleceń'
+  return `${slots} ${word}`
+}
 
 /** Rynek kierowców firmy: poziom (jakich kandydatów najwięcej) i pula startowa scenariusza. */
 export function candidateMarket(s: CompanySource, now: number): CandidateMarket {
@@ -1278,6 +1282,20 @@ export const useGame = create<GameState>()(
             added.push({ at: now, important: true, text })
             notices.push(notify(text, 'ok', null))
           }
+          // Dyspozytor: powiadomienie, gdy firma odblokuje wyższy poziom niż zatrudniony.
+          {
+            const before = companyOf(get(), now)
+            const after = companyOf({ ...get(), daily, balance: money.balance, bankReached }, now)
+            const was = new Set(availableLevels(before.stats.delivered, before.level))
+            const hired = get().dispatcher?.level ?? 0
+            for (const l of availableLevels(after.stats.delivered, after.level)) {
+              if (was.has(l) || l <= hired) continue
+              const t = dispatcherTier(l)
+              const text = `Dyspozytor: możesz zatrudnić „${t.name}” (kolejka pojazdu: ${fmtSlots(t.slots)}), Flota → Kierowcy`
+              added.push({ at: now, important: true, text })
+              notices.push(notify(text, 'ok', null))
+            }
+          }
           if (get().marketSince === null && marketReady({ ...get(), daily, balance: money.balance }, now) && !marketReady(get(), now)) {
             const text = 'Giełda: firma spełnia wymagania, możesz wykupić abonament (zakładka Giełda)'
             added.push({ at: now, important: true, text })
@@ -1342,7 +1360,7 @@ export const useGame = create<GameState>()(
             text:
               level === null
                 ? 'Zwolniono dyspozytora: jedno zlecenie w kolejce pojazdu'
-                : `${cur ? 'Dyspozytor' : 'Zatrudniono dyspozytora'}: ${dispatcherTier(level).name}, kolejka pojazdu do ${fmtSlots(dispatcherTier(level).slots)}`,
+                : `${cur ? 'Dyspozytor' : 'Zatrudniono dyspozytora'}: ${dispatcherTier(level).name}, kolejka pojazdu: ${fmtSlots(dispatcherTier(level).slots)}`,
           })
         },
       }

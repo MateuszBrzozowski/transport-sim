@@ -1,4 +1,4 @@
-import { type Hos, advance, idleUntil, planDrive, restBeforeWork, restLength } from './hos'
+import { type Hos, advance, idleUntil, planDrive, readyAt, restBeforeWork } from './hos'
 import type { QueueEnd } from './job'
 import { type Fuel, fuelFor, latePenalty } from './money'
 import type { LngLat, Offer, Route, Trailer, Vehicle } from './types'
@@ -66,11 +66,13 @@ export interface Chain {
 }
 
 /** Jazda z przerwami kierowcy: kiedy się skończy i ile trwały postoje. */
-function drive(h: Hos | null, t: number, ms: number): { h: Hos | null; end: number; restMs: number } {
-  if (!h) return { h, end: t + ms, restMs: 0 }
+function drive(h: Hos | null, t: number, ms: number): { h: Hos | null; end: number; restMs: number; leadMs: number } {
+  if (!h) return { h, end: t + ms, restMs: 0, leadMs: 0 }
   const plan = planDrive(idleUntil(h, t), ms)
   const restMs = plan.rests.reduce((sum, r) => sum + r.ms, 0)
-  return { h: plan.end, end: t + ms + restMs, restMs }
+  // Odpoczynek przed ruszeniem (kierowca jeszcze śpi): wyjazd wcześniej niż po nim nic nie da.
+  const leadMs = plan.rests[0]?.atMs === 0 ? plan.rests[0].ms : 0
+  return { h: plan.end, end: t + ms + restMs, restMs, leadMs }
 }
 
 /** Praca (załadunek, rozładunek) po ewentualnym odpoczynku: kiedy się zacznie. */
@@ -78,7 +80,7 @@ function work(h: Hos | null, t: number, ms: number): { h: Hos | null; start: num
   if (!h) return { h, start: t, restMs: 0 }
   let cur = idleUntil(h, t)
   const need = restBeforeWork(cur, ms)
-  const restMs = need ? restLength(cur, need) : 0
+  const restMs = need ? readyAt(cur, ms) - cur.at : 0
   cur = advance(cur, restMs, 'idle')
   return { h: advance(cur, ms, 'work'), start: t + restMs, restMs }
 }
@@ -92,7 +94,7 @@ function approach(h: Hos | null, t: number, ms: number, loadFrom: number, onTime
   const target = loadFrom - ARRIVE_EARLY_MS
   const early = target - direct.end
   if (!onTime || early <= 0) return direct
-  let depart = t + early
+  let depart = t + direct.leadMs + early
   let best = direct
   for (let i = 0; i < 5; i++) {
     best = { depart, ...drive(h, depart, ms) }

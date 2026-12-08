@@ -1,4 +1,4 @@
-import { type Activity, type Hos, REST_NAMES, type RestKind, advance, dutyEnd, idleUntil, planDrive, restBeforeWork, restLength } from './hos'
+import { type Activity, type Hos, REST_NAMES, type RestKind, advance, dutyEnd, idleUntil, planDrive, readyAt, restBeforeWork } from './hos'
 import { bearingBetween, poseAt } from './movement'
 import type { DriveRest, Job, LngLat, Phase, Route, Vehicle } from './types'
 
@@ -41,7 +41,7 @@ export function buildPhases(startAt: number, start: LngLat, legs: Leg[], hos: Ho
       const workMs = leg.durationS * 1000
       const need = h && restBeforeWork(h, workMs)
       if (h && need) {
-        const ms = restLength(h, need)
+        const ms = readyAt(h, workMs) - h.at
         const label = need === 'daily' && h.dayStart !== null ? dutyRestLabel(h.dayStart, dutyEnd(h)) : restLabel(need)
         phases.push({ kind: 'rest', rest: need, label, pos, startAt: t, endAt: t + ms })
         t += ms

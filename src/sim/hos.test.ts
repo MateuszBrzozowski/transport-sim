@@ -204,9 +204,9 @@ describe('bus bez tachografu', () => {
       h = advance(h, 13 * H, 'drive')
       h = advance(h, 11 * H, 'idle')
     }
-    // Siódma doba: termin wolnego minął (144 h od startu), więc najpierw 35 h postoju.
+    // Siódma doba: termin wolnego minął (144 h od startu), więc najpierw postój do 35 h (11 h już stoi).
     expect(allowance(h)).toEqual({ ms: 0, kind: 'weekly' })
-    expect(planDrive(h, 13 * H).rests).toEqual([{ atMs: 0, ms: VAN_WEEKLY_REST, kind: 'weekly' }])
+    expect(planDrive(h, 13 * H).rests).toEqual([{ atMs: 0, ms: VAN_WEEKLY_REST - 11 * H, kind: 'weekly' }])
     expect(restBeforeWork(h, H)).toBe('weekly')
   })
 

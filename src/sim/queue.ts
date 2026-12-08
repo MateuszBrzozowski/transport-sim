@@ -49,9 +49,11 @@ export function orderPhases(
   const departAt = (depart: number) =>
     buildPhases(startAt, start, [{ kind: 'wait', label: `Postój przed wyjazdem do: ${o.from.name}`, until: depart, depart: true }, ...legs], hos)
   const arrival = (phases: Phase[]) => firstDrive({ phases }).endAt
+  // Kierowca jeszcze odpoczywa (np. śpi od kilku godzin): ruszy dopiero po tym czasie, wcześniejszy wyjazd nic nie da.
+  const lead = directDrive.rests?.[0]?.atS === 0 ? directDrive.rests[0].ms : 0
   // 1. Wyjazd tak, żeby być pół godziny przed oknem. Przerwy kierowcy zależą od chwili wyjazdu, więc poprawiamy ją kilka razy.
-  let depart = startAt + (target - directDrive.endAt)
-  for (let i = 0; i < 5 && depart > startAt; i++) {
+  let depart = startAt + lead + (target - directDrive.endAt)
+  for (let i = 0; i < 5 && depart > startAt + lead; i++) {
     const phases = departAt(depart)
     const over = arrival(phases) - target
     if (over <= 0) return phases
@@ -59,7 +61,6 @@ export function orderPhases(
   }
   // 2. Nie wyszło, bo postój przed wyjazdem byłby za krótki na odpoczynek kierowcy (np. powrót wieczorem, załadunek o świcie):
   // kierowca odpoczywa na miejscu startu i rusza zaraz po odpoczynku, jeśli i tak zdąży na okno (albo nie później niż od razu).
-  const lead = directDrive.rests?.[0]?.atS === 0 ? directDrive.rests[0].ms : 0
   const rests = (hos?.noTacho ? [NIGHT_REST, lead] : [DAILY_REST, REDUCED_REST, lead]).filter((ms) => ms > 0).sort((a, b) => b - a)
   for (const ms of rests) {
     const phases = departAt(startAt + ms)

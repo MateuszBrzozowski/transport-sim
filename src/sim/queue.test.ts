@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildPhases, jobDepartsAt, jobEndsAt, jobStartsAt, queueEnd } from './job'
-import { freshHos } from './hos'
+import { NIGHT_REST, advance, freshHos, withTacho } from './hos'
 import { ARRIVE_EARLY_MS, type OrderTimes, approachNeeds, firstMovable, orderLegs, orderPhases, rebuildQueue, stayRoute } from './queue'
 import type { Job, LngLat, Route, Vehicle } from './types'
 
@@ -200,5 +200,24 @@ describe('wyjazd na czas', () => {
     expect(jobDepartsAt(job)).toBeGreaterThanOrEqual(evening + 9 * H)
     expect(drive.rests ?? []).toEqual([])
     expect(drive.endAt).toBeLessThanOrEqual(order.loadFrom)
+  })
+  it('na czas, gdy kierowca śpi od kilku godzin: przespany czas się liczy, wyjazd pod okno, nie 9 h od teraz', () => {
+    // Bus: dzień pracy od T (15 h jazdy), sen od T+15 h. Jest T+19,9 h (śpi 4,9 h, wyspany od T+24 h); załadunek 8 min drogi dalej od T+25,25 h.
+    let h = advance(withTacho(freshHos(T), false), 15 * H, 'drive')
+    h = advance(h, 4.9 * H, 'idle')
+    const now = h.at
+    const near = road([0, 0], [0, 1], 8 / 60)
+    const order = { ...o, loadFrom: T + 25.25 * H }
+    const p = orderPhases(now, [0, 0], order, near, aToB, h, true)
+    const job = { kind: 'order' as const, orderId: 'o', endPlaceName: 'B', phases: p }
+    const drive = p.find((x) => x.kind === 'drive')!
+    expect(jobDepartsAt(job)).toBeLessThan(T + 25 * H)
+    expect(jobDepartsAt(job)).toBeGreaterThanOrEqual(T + 15 * H + NIGHT_REST)
+    expect(drive.rests ?? []).toEqual([])
+    expect(drive.endAt).toBeLessThanOrEqual(order.loadFrom - ARRIVE_EARLY_MS)
+    // „Od razu”: dośpi tylko brakujące 4,1 h, nie pełne 9 h.
+    const direct = orderPhases(now, [0, 0], order, near, aToB, h, false)
+    const d = direct.find((x) => x.kind === 'drive')!
+    expect(d.kind === 'drive' && d.rests).toEqual([{ atS: 0, ms: NIGHT_REST - 4.9 * H, kind: 'daily' }])
   })
 })

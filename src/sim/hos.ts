@@ -254,7 +254,8 @@ export function planDrive(h0: Hos, driveMs: number): { rests: PlannedRest[]; end
     if (i > MAX_STEPS) throw new Error('Nie udało się ułożyć czasu pracy kierowcy')
     const a = allowance(h)
     if (a.ms <= 0) {
-      const ms = restLength(h, a.kind)
+      // Postój, który już trwa (np. kierowca śpi od kilku godzin), liczy się do odpoczynku.
+      const ms = readyAt(h) - h.at
       rests.push({ atMs: done, ms, kind: a.kind })
       h = advance(h, ms, 'idle')
       continue
@@ -264,6 +265,12 @@ export function planDrive(h0: Hos, driveMs: number): { rests: PlannedRest[]; end
     done += chunk
   }
   return { rests, end: h }
+}
+
+/** Odpoczynek, bez którego kierowca nie może teraz jechać, albo null. */
+function needRest(h: Hos): RestKind | null {
+  const a = allowance(h)
+  return a.ms > 0 ? null : a.kind
 }
 
 /** Odpoczynek potrzebny przed pracą (załadunek, rozładunek) trwającą `workMs`, albo null. */
@@ -332,14 +339,17 @@ export interface HosOutlook {
   readyAt: number
 }
 
-/** Od kiedy kierowca może pracować (jechać): postój, który trwa, liczy się do wymaganego odpoczynku. */
-export function readyAt(h0: Hos): number {
+/**
+ * Od kiedy kierowca może jechać (albo, z `workMs`, wykonać tyle pracy: załadunek, rozładunek).
+ * Postój, który już trwa, liczy się do wymaganego odpoczynku; `h.at`, gdy może od razu.
+ */
+export function readyAt(h0: Hos, workMs: number | null = null): number {
   let h = rollWeek(h0)
   for (let i = 0; i < MAX_STEPS; i++) {
-    const a = allowance(h)
-    if (a.ms > 0) return h.at
+    const kind = workMs === null ? needRest(h) : restBeforeWork(h, workMs)
+    if (!kind) return h.at
     // Zwykle wystarcza jeden krok; gdy brakujący czas wyjdzie ≤ 0 (np. skrócony odpoczynek już niedostępny), idziemy po kwadransie.
-    const left = restLength(h, a.kind) - h.restMs
+    const left = restLength(h, kind) - h.restMs
     h = advance(h, left > 0 ? left : 15 * 60_000, 'idle')
   }
   return h.at

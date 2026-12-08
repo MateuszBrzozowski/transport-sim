@@ -2,6 +2,7 @@ import { haversineM } from './geo'
 import { planDrive } from './hos'
 import { type QueueEnd, hosAt, queueEnd } from './job'
 import type { Driver, LngLat, Order, Route, Trailer, Vehicle } from './types'
+import { type Dispatcher, queueRefusal } from './dispatcher'
 
 /** Rodzaj zabudowy: decyduje, jaki towar da się przewieźć. Opis w docs/pojazdy.md. */
 export type Body = 'box' | 'tarp' | 'reefer' | 'tipper' | 'hds' | 'tank' | 'silo' | 'lowbed'
@@ -232,16 +233,19 @@ export function dispatchOptions(
   trailers: Trailer[],
   now: number,
   drivers: Driver[] | null = null,
+  /** Dyspozytor firmy (null = brak); `undefined` = bez sprawdzania limitu kolejki. */
+  dispatcher?: Pick<Dispatcher, 'level'> | null,
 ): DispatchOption[] {
   return vehicles.map((v) => {
     const from = queueEnd(v, now)
     const trailer = trailers.find((t) => t.id === from.trailerId) ?? null
     const driver = drivers?.find((d) => d.vehicleId === v.id) ?? null
     const noDriver = drivers && !driver ? 'brak kierowcy' : null
+    const full = dispatcher === undefined ? null : queueRefusal(v, dispatcher, now)
     return {
       vehicleId: v.id,
       trailerId: from.trailerId,
-      problem: noDriver ?? cannotCarry(capacityOf(v, trailer), order),
+      problem: noDriver ?? cannotCarry(capacityOf(v, trailer), order) ?? full,
       from,
       estArrival: from.at + estWithRests(v, driver, from.at, estDriveMs(v, from.pos, order.from.pos)),
     }

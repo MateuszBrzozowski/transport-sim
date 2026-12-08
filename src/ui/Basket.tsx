@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { fetchRoute } from '../routing/osrm'
 import { type Chain, type ChainStep, chainLegs, isTight, legKey, planChain } from '../sim/chain'
 import { haversineM } from '../sim/geo'
+import { queueRefusal } from '../sim/dispatcher'
 import { hosAt, queueEnd } from '../sim/job'
 import { isOnMarket, offerById } from '../sim/market'
 import type { Offer, Route } from '../sim/types'
@@ -60,6 +61,7 @@ export function BasketTab({ now, onTown }: { now: number; onTown: (town: string)
   const vehicleId = useGame((s) => s.basketVehicleId)
   const selection = useGame((s) => s.selection)
   const queueBusy = useGame((s) => s.queueBusy)
+  const dispatcher = useGame((s) => s.dispatcher)
   const onTime = useGame((s) => s.departOnTime)
   const setOnTime = useGame((s) => s.setDepartOnTime)
   const { setBasketVehicle, moveInBasket, sortBasket, clearBasket, takeBasket, queueBasket, toggleBasket, selectOffer, selectOrder } = useGame.getState()
@@ -128,7 +130,7 @@ export function BasketTab({ now, onTown }: { now: number; onTown: (town: string)
           ? `#${problem.offer.no}: ${problem.problem}`
           : !queueable.length
             ? 'Brak zleceń do dodania'
-            : null
+            : queueRefusal(v, dispatcher, now, queueable.length)
   const lateCount = chain?.steps.filter((s) => !s.problem && (s.lateLoad || s.lateDelivery) && queueable.some((r) => r.id === s.offer.id)).length ?? 0
   const queueAll = () => {
     const late = lateCount ? `

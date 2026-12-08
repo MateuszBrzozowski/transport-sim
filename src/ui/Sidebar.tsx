@@ -26,6 +26,7 @@ import { Ownership, OwnershipShort, PlatePrefixSetting, ShopDetails } from './Sh
 import { LateBadges, StageBadge, bodiesText, cargoText, trailerCapText, trailerStatus, unitText } from './common'
 import { fmtDateTime, fmtDuration, fmtKm, fmtMoney, fmtRate, fmtTons, fmtWhen, fmtWindow } from './format'
 import { cancelPenalty, fuelFor, fuelL100, isFlatPrice, jobFuel, jobLatePenalty } from '../sim/money'
+import { queueLimit, queueUsed } from '../sim/dispatcher'
 
 export function Sidebar() {
   const selection = useGame((s) => s.selection)
@@ -219,6 +220,7 @@ function Assign({ order, now }: { order: Order; now: number }) {
   const drivers = useGame((s) => s.drivers)
   const plan = useGame((s) => s.plan)
   const queueBusy = useGame((s) => s.queueBusy)
+  const dispatcher = useGame((s) => s.dispatcher)
   const planVehicle = useGame((s) => s.planVehicle)
   const confirmPlan = useGame((s) => s.confirmPlan)
   const onTime = useGame((s) => s.departOnTime)
@@ -226,7 +228,7 @@ function Assign({ order, now }: { order: Order; now: number }) {
   const aToB = plan?.orderId === order.id ? plan.aToB : null
   const toA = plan?.orderId === order.id ? plan.toA : null
 
-  const options = dispatchOptions(order, vehicles, trailers, now, drivers)
+  const options = dispatchOptions(order, vehicles, trailers, now, drivers, dispatcher)
     .map((opt) => ({ ...opt, v: vehicles.find((x) => x.id === opt.vehicleId)!, t: trailers.find((x) => x.id === opt.trailerId) ?? null }))
     .sort((x, y) => x.estArrival - y.estArrival)
   const fits = options.filter((o) => !o.problem)
@@ -546,12 +548,28 @@ function VehicleDetails({ id }: { id: string }) {
         ) : (
           <>
             <h3 className="vp-title">Kolejka zadań</h3>
+            <QueueSlots v={v} now={now} />
             <p className="hint small">Pusta. Wybierz zlecenie w „Moje zlecenia” albo poszukaj ładunku.</p>
           </>
         )}
       </section>
       {model.cls === 'tractor' && <TrailerPicker v={v} />}
     </div>
+  )
+}
+
+/** Ile zleceń jest w kolejce pojazdu i ile pozwala dyspozytor (powrót do bazy się nie liczy). */
+function QueueSlots({ v, now }: { v: Vehicle; now: number }) {
+  const dispatcher = useGame((s) => s.dispatcher)
+  const limit = queueLimit(dispatcher)
+  if (limit === Infinity) return null
+  const used = queueUsed(v, now)
+  return (
+    <p className={`small ${used >= limit ? 'error' : 'muted'}`}>
+      Zlecenia w kolejce: {used}/{limit}
+      {dispatcher ? '' : ' (bez dyspozytora jedno naraz; zatrudnisz go we Flota → Kierowcy)'}
+      {used >= limit && '. Następne przydzielisz, gdy pojazd zacznie rozładunek.'}
+    </p>
   )
 }
 
@@ -589,6 +607,7 @@ function JobQueue({ v, now, progress }: { v: Vehicle; now: number; progress: num
         Kolejka zadań <span className="count">{v.jobs.length}</span>
         {busy && <span className="muted small"> przeliczam dojazdy…</span>}
       </h3>
+      <QueueSlots v={v} now={now} />
       <ol className="queue">
         {v.jobs.map((j, i) => {
           const o = j.orderId ? (orders.find((x) => x.id === j.orderId) ?? null) : null

@@ -3,6 +3,7 @@ import { DEFAULT_LEASE, leaseTerms } from '../sim/ownership'
 import type { Place, Trailer, Vehicle } from '../sim/types'
 import { catalogTrailer, catalogVehicle } from './catalog'
 import { randomPlate, suggestPlatePrefix } from './plates'
+import type { DispatcherLevel } from '../sim/dispatcher'
 
 /** Pojazd startowy: numer boczny, model z katalogu, numer boczny podpiętej naczepy (albo null). */
 type StartVehicle = [name: string, catalogId: string, trailer: string | null]
@@ -26,6 +27,8 @@ export interface Scenario {
   marketOpen: boolean
   /** Ilu kandydatów kat. B czeka od startu firmy. */
   startPool: number
+  /** Dyspozytor od startu (testy: pełne planowanie); brak = trzeba zatrudnić. */
+  dispatcher?: DispatcherLevel
 }
 
 /**
@@ -63,6 +66,7 @@ export const SCENARIOS: Scenario[] = [
     bankFloor: 3,
     marketOpen: true,
     startPool: 0,
+    dispatcher: 4,
     trailers: [
       ['501', 'schmitz-varios'],
       ['502', 'schmitz-sko'],
@@ -82,6 +86,7 @@ export const SCENARIOS: Scenario[] = [
     bankFloor: 3,
     marketOpen: true,
     startPool: 0,
+    dispatcher: 4,
   },
 ]
 

@@ -10,6 +10,7 @@ import { type ClockState, gameTime, realtimeClock, withSpeed } from '../sim/cloc
 import { acceptOffer, cancelTerms, findJob, planLateness } from '../sim/contract'
 import { type BankLevel, bankLevel, bankTier, companyStats, leaseClass, LEASE_CLASS_NAMES, leaseLimit, leaseRefusal, marketFee, marketRequirements, reqMet } from '../sim/company'
 import { starterOver } from '../sim/ads'
+import { type Dispatcher, type DispatcherLevel, dispatcherMissing, dispatcherTier, queueRefusal } from '../sim/dispatcher'
 import { type CandidateMarket, activeCandidates, canDrive, hireCandidate, NIGHT_AWAY, startingDrivers } from '../sim/drivers'
 import { type Hos, withTacho } from '../sim/hos'
 import { atBaseAt, baseArrivalAt, buildPhases, cutQueue, firstDrive, hosAt, isLoaded, jobDepartsAt, jobEndsAt, jobEndsAtBase, phaseEndPos, queueEnd } from '../sim/job'
@@ -109,6 +110,8 @@ interface GameState {
   marketSince: number | null
   /** Koniec rozruchu firmy (null = trwa): do tej chwili pojazdy dokładają krótkie ogłoszenia lokalne przy bazie (`ads.ts`). */
   starterEndsAt: number | null
+  /** Dyspozytor w bazie (null = brak: jedno zlecenie w kolejce pojazdu), `dispatcher.ts`. */
+  dispatcher: Dispatcher | null
   // Tylko w pamięci (stan interfejsu)
   selection: Selection
   plan: Plan | null
@@ -193,6 +196,8 @@ interface GameState {
   setSetupOpen(open: boolean): void
   /** Wykupuje abonament giełdy (gdy firma spełnia wymagania). */
   buyMarketAccess(): void
+  /** Zatrudnienie, zmiana poziomu albo zwolnienie (null) dyspozytora. */
+  setDispatcher(level: DispatcherLevel | null): void
 }
 
 export type DrawerTab = 'market' | 'ads' | 'basket' | 'orders' | 'fleet' | 'shop' | 'finance'
@@ -227,6 +232,14 @@ export function companyOf(s: CompanySource, now: number) {
   const level = bankLevel(stats, s.bankReached, floor)
   return { stats, level, limit: leaseLimit(level, stats, floor > 1) }
 }
+
+/** Dyspozytor zatrudniony w chwili `now` na poziomie `level` (pensja wg poziomu); bez poziomu: brak. */
+function startDispatcher(level: DispatcherLevel | undefined, now: number): Dispatcher | null {
+  return level ? { level, wageDay: dispatcherTier(level).wageDay, since: now, paidUntil: now } : null
+}
+
+/** Limit kolejki słownie: „2 zleceń”, „bez limitu”. */
+export const fmtSlots = (slots: number) => (slots === Infinity ? 'bez limitu' : `${slots} ${slots === 1 ? 'zlecenia' : 'zleceń'}`)
 
 /** Rynek kierowców firmy: poziom (jakich kandydatów najwięcej) i pula startowa scenariusza. */
 export function candidateMarket(s: CompanySource, now: number): CandidateMarket {
@@ -327,6 +340,7 @@ function initialState(now: number, setup?: GameSetup) {
     bankReached: scenarioById(scenario).bankFloor as BankLevel,
     marketSince: scenarioById(scenario).marketOpen ? now : (null as number | null),
     starterEndsAt: null as number | null,
+    dispatcher: startDispatcher(scenarioById(scenario).dispatcher, now),
     selection: null as Selection,
     plan: null as Plan | null,
     notices: [] as Notice[],
@@ -651,6 +665,8 @@ export const useGame = create<GameState>()(
           })
           const misfit = wanted.find((id) => cannotCarry(cap, orderOf(id) ?? offerById(seed, id)!))
           if (misfit) return warn(`${v.name}: nie przewiezie #${(orderOf(misfit) ?? offerById(seed, misfit))?.no} z koszyka, nic nie wzięto`)
+          const full = queueRefusal(v, get().dispatcher, nowInGame(), wanted.length)
+          if (full) return warn(`${v.name}: ${full}, nic nie wzięto`)
           const ids = wanted.filter((id) => orderOf(id) || take(id))
           if (!ids.length) return
           set({ basket: get().basket.filter((id) => !ids.includes(id)) })
@@ -728,6 +744,12 @@ export const useGame = create<GameState>()(
           const v = get().vehicles.find((x) => x.id === plan.vehicleId)
           if (!v || !order || order.status !== 'accepted' || isBusy(v.id) || !needDriver(v)) return
           const now = nowInGame()
+          const full = queueRefusal(v, get().dispatcher, now)
+          if (full) {
+            const text = `${v.name}: ${full}`
+            set({ notices: [...get().notices, notify(text, 'warn', { kind: 'vehicle', id: v.id })].slice(-NOTICE_LIMIT) })
+            return
+          }
           const from = queueEnd(v, now)
           if (plan.fromPos && (from.pos[0] !== plan.fromPos[0] || from.pos[1] !== plan.fromPos[1])) {
             // Kolejka pojazdu zmieniła się w międzyczasie: liczymy dojazd od nowa.
@@ -1206,6 +1228,16 @@ export const useGame = create<GameState>()(
             return w.paidUntil === d.paidUntil ? d : { ...d, paidUntil: w.paidUntil }
           })
           if (drivers.some((d, i) => d !== driversBefore[i])) changed = true
+          // Dyspozytor o północy (jak kierowcy).
+          let dispatcher = get().dispatcher
+          if (dispatcher) {
+            const w = fixedCharges(dispatcher.paidUntil, now, dispatcher.wageDay)
+            for (const c of w.charges) entries.push({ at: c.at, amount: -c.amount, kind: 'staff', text: `Pensja dyspozytora (${dispatcherTier(dispatcher.level).name})` })
+            if (w.paidUntil !== dispatcher.paidUntil) {
+              dispatcher = { ...dispatcher, paidUntil: w.paidUntil }
+              changed = true
+            }
+          }
           for (const [at, w] of wages) entries.push({ at, amount: -w.amount, kind: 'staff', text: `Pensje kierowców (${w.n})` })
           for (const c of fixed.charges) {
             const away = drivers.filter((d) => {
@@ -1255,6 +1287,7 @@ export const useGame = create<GameState>()(
           const starterEndsAt =
             get().starterEndsAt ?? (starterOver(companyStats(daily, get().foundedAt, now, money.balance).delivered, fleetVehicles.length) ? now : null)
           set({
+            dispatcher,
             starterEndsAt,
             daily,
             bankReached,
@@ -1289,6 +1322,29 @@ export const useGame = create<GameState>()(
           set({ marketSince: now })
           log({ at: now, text: 'Wykupiono abonament giełdy' })
         },
+
+        setDispatcher: (level) => {
+          const now = nowInGame()
+          get().settle(now)
+          const cur = get().dispatcher
+          if ((cur?.level ?? null) === level) return
+          if (level !== null) {
+            const tier = dispatcherTier(level)
+            const { stats, level: bank } = companyOf(get(), now)
+            if (dispatcherMissing(tier, stats.delivered, bank).length) return
+          }
+          // Pensja za rozpoczętą dobę do zmiany (jak przy zwolnieniu kierowcy); nowy poziom liczy się od teraz.
+          const owed = cur ? Math.round((cur.wageDay * Math.max(0, now - cur.paidUntil)) / DAY) : 0
+          if (owed > 0) book({ at: now, amount: -owed, kind: 'staff', text: `Pensja dyspozytora do zmiany (${dispatcherTier(cur!.level).name})` })
+          set({ dispatcher: level === null ? null : startDispatcher(level, now) })
+          log({
+            at: now,
+            text:
+              level === null
+                ? 'Zwolniono dyspozytora: jedno zlecenie w kolejce pojazdu'
+                : `${cur ? 'Dyspozytor' : 'Zatrudniono dyspozytora'}: ${dispatcherTier(level).name}, kolejka pojazdu do ${fmtSlots(dispatcherTier(level).slots)}`,
+          })
+        },
       }
     },
     {
@@ -1299,7 +1355,8 @@ export const useGame = create<GameState>()(
       // v3: rozwój firmy (założenie, poziom banku, abonament giełdy). Starsze gry mają giełdę od założenia.
       // v4: kierowcy busów bez tachografu (luźniejszy czas pracy).
       // v6: rozruch firmy (krótkie ogłoszenia lokalne na start); trwające gry go nie dostają.
-      version: 6,
+      // v7: dyspozytor (limit zleceń w kolejce pojazdu); trwające gry dostają pełny dział planowania bez pensji.
+      version: 7,
       migrate: (old, version) => {
         let s = old as Partial<GameState>
         if (version < 1) s = { ...s, started: true, scenario: 'test' }
@@ -1326,6 +1383,10 @@ export const useGame = create<GameState>()(
           s = { ...s, drivers: (s.drivers ?? []).map((d) => (d.hos.noTacho ? { ...d, hos: { ...d.hos, weeklyRestEnd: Math.max(d.hos.weeklyRestEnd, now) } } : d)) }
         }
         if (version < 6) s = { ...s, starterEndsAt: s.foundedAt ?? 0 }
+        if (version < 7) {
+          const now = s.clock ? gameTime(s.clock, Date.now()) : Date.now()
+          s = { ...s, dispatcher: { level: 4, wageDay: 0, since: now, paidUntil: now } }
+        }
         return s as GameState
       },
       partialize: (s) => ({
@@ -1353,6 +1414,7 @@ export const useGame = create<GameState>()(
         bankReached: s.bankReached,
         marketSince: s.marketSince,
         starterEndsAt: s.starterEndsAt,
+        dispatcher: s.dispatcher,
       }),
     },
   ),

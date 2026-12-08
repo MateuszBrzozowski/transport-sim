@@ -7,6 +7,7 @@ import { vehicleModel } from '../sim/vehicles'
 import { candidateMarket, driverLocked, useGame, useGameNow } from '../store/game'
 import { type Column, DataTable } from './DataTable'
 import { fmtDuration, fmtMoney, fmtWhen } from './format'
+import { DispatcherBar } from './Dispatcher'
 
 const hrs = (ms: number) => fmtDuration(ms / 1000)
 
@@ -455,6 +456,7 @@ export function DriversTab() {
   const free = vehicles.filter((v) => !drivers.some((d) => d.vehicleId === v.id))
   return (
     <>
+      <DispatcherBar />
       <div className="drivers-bar">
         <span className="muted">
           Pensje razem {fmtMoney(drivers.reduce((s, d) => s + d.wageDay, 0))} / dobę

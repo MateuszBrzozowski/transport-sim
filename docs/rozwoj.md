@@ -100,6 +100,29 @@ więc przydział i kolejka działają tak samo. Id zaczyna się od „a”, nume
 - dłuższy załadunek przy przeprowadzkach (wnoszenie);
 - stawka 90% stawki giełdowej (szacunek, do strojenia).
 
+### Dyspozytor (limit zleceń w kolejce pojazdu), ustalenia 2026-12-08
+
+Na start gracz gra na bieżąco (rozruch, pilne zlecenia), a planowanie dnia z wyprzedzeniem kupuje, gdy firma urośnie.
+Gracz „planuję w 30 minut i wychodzę” zostaje, ale dopiero z dyspozytorem.
+- bez dyspozytora: **1 zlecenie naraz** w kolejce pojazdu; brać zlecenia z ogłoszeń i giełdy wolno bez limitu (ryzyko gracza);
+- limit liczy zlecenia przydzielone i jeszcze przed rozładunkiem (w trakcie rozładunku można już przydzielić następne);
+  **powrót do bazy i jazda po naczepę się nie liczą**, powrót zawsze da się dokleić;
+- poziomy (pensja dzienna o północy, jak kierowcy; zmiana poziomu: pensja do chwili zmiany, nowa od teraz):
+
+| Poziom | Kolejka pojazdu | Pensja / dobę | Wymaga |
+|---|---|---|---|
+| brak | 1 | – | – |
+| 1. Dyspozytor na pół etatu | 2 | 120 zł | 1 dostarczone zlecenie |
+| 2. Dyspozytor | 3 | 220 zł | 25 dostarczonych |
+| 3. Doświadczony dyspozytor | 5 | 350 zł | bank poziom 2 |
+| 4. Dział planowania | bez limitu | 550 zł | bank poziom 3 |
+
+- pensje względem zysku busa (prawdziwy gracz ok. 200–250 zł na dobę na bus): przy 3 busach poziom 1 to ok. 1/5 zysku;
+- po obniżeniu poziomu albo zwolnieniu to, co już jest w kolejkach, zostaje; nie da się tylko dokładać;
+- gdzie: Flota → Kierowcy (pasek „Dyspozytor”), w panelu pojazdu „Zlecenia w kolejce: 1/2”, w przydziale pojazd z pełną
+  kolejką trafia do „Nie pasują” z powodem, koszyk blokuje dodanie ponad limit;
+- scenariusze testowe mają od startu poziom 4; gry sprzed zmiany (zapis v7) dostały poziom 4 bez pensji.
+
 ### Rozruch firmy (krótkie kursy lokalne na start), ustalenia 2026-12-08
 
 Żeby pierwsza chwila gry była „u siebie”: busy śmigają po okolicy po kilkadziesiąt minut, gracz poznaje załadunek, rozładunek

@@ -118,7 +118,8 @@ interface GameState {
   /** Wybiera zlecenie i pokazuje je w dolnym panelu (zakładka „Moje zlecenia”). */
   revealOrder(id: string): void
   /** Zakładka dolnego panelu i jego rozmiar (bez zapisu). */
-  drawerTab: DrawerTab
+  /** Zakładka dolnego panelu; null: żadna (po otwarciu gry panel jest zwinięty). */
+  drawerTab: DrawerTab | null
   drawerSize: DrawerSize
   setDrawer(tab: DrawerTab | null, size?: DrawerSize): void
   selectVehicle(id: string): void
@@ -546,11 +547,14 @@ export const useGame = create<GameState>()(
           get().setDrawer('orders')
         },
 
-        drawerTab: 'market',
-        drawerSize: 'mid',
+        // Po otwarciu gry panel zwinięty i bez zakładki (giełda na początku gry jest zamknięta).
+        drawerTab: null as DrawerTab | null,
+        drawerSize: 'min' as DrawerSize,
         setDrawer: (tab, size) => {
           const s = size ?? get().drawerSize
-          set({ drawerTab: tab ?? get().drawerTab, drawerSize: tab && s === 'min' ? 'mid' : s })
+          // Rozwinięcie bez wybranej zakładki: tablica ofert, którą gracz ma (ogłoszenia, póki giełda zamknięta).
+          const cur = get().drawerTab ?? (s !== 'min' ? (get().marketSince === null ? 'ads' : 'market') : null)
+          set({ drawerTab: tab ?? cur, drawerSize: tab && s === 'min' ? 'mid' : s })
         },
 
         selectVehicle: (id) => set({ selection: { kind: 'vehicle', id }, plan: null }),
@@ -1238,7 +1242,7 @@ export const useGame = create<GameState>()(
           routeCache.clear()
           const state = initialState(Date.now(), setup)
           // Bez giełdy zaczynamy od ogłoszeń.
-          set({ ...state, drawerTab: state.marketSince === null ? 'ads' : 'market' })
+          set({ ...state, drawerTab: state.marketSince === null ? 'ads' : 'market', drawerSize: 'mid' })
         },
 
         setSetupOpen: (open) => set({ setupOpen: open }),

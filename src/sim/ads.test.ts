@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ADS_MAX_LIFE_MS, ADS_SLOT_MS, type RushClass, activeAds, adById, slotAds, slotRushAds } from './ads'
+import { ADS_MAX_LIFE_MS, ADS_SLOT_MS, type RushClass, type StarterVehicle, activeAds, adById, slotAds, slotRushAds, starterOver } from './ads'
 import { townById } from '../data/places'
 import { haversineM } from './geo'
 import { offerById } from './market'
@@ -128,5 +128,54 @@ describe('pilne ogłoszenia (ładunek od ręki)', () => {
       expect(adById(24, o.id)).toEqual(o)
       expect(offerById(24, o.id)).toEqual(o)
     }
+  })
+})
+
+describe('rozruch firmy (krótkie kursy lokalne na start)', () => {
+  const t0 = new Date(2026, 11, 8, 19, 7).getTime()
+  const kutno = townById('kutno').pos
+  const vans = [0, 1, 2].map((i): StarterVehicle => ({ id: `v-${i}`, cls: 'van', since: t0 + i * 60_000 }))
+  const at = (now: number, until: number | null = null, vehicles = vans) =>
+    activeAds(41, now, new Set(), { base: 'kutno', vehicles: [], starter: { until, vehicles } }).filter((o) => o.id.startsWith('as.'))
+  it('zaraz po zakupie każdy pojazd daje 3–4 ogłoszenia przy bazie, o każdej porze', () => {
+    const one = at(t0 + 60_000, null, vans.slice(0, 1))
+    expect(one.length).toBeGreaterThanOrEqual(3)
+    expect(one.length).toBeLessThanOrEqual(4)
+    expect(at(t0 + 3 * 60_000).length).toBeGreaterThanOrEqual(9)
+  })
+  it('krótkie kursy lokalne: do 20 km od bazy, okno załadunku już otwarte, krótki załadunek i rozładunek', () => {
+    const ads = Array.from({ length: 12 }, (_, i) => at(t0 + 3 * 60_000 + i * 15 * 60_000)).flat()
+    for (const o of ads) {
+      expect(o.reach).toBe('local')
+      expect(haversineM(o.from.pos, kutno) / 1000).toBeLessThanOrEqual(25)
+      // Okno już otwarte: pojazd można wysłać od razu.
+      expect(o.loadFrom).toBeLessThanOrEqual(o.publishedAt)
+      expect(o.publishedAt - o.loadFrom).toBeLessThan(15 * 60_000)
+      expect(o.loadS).toBeLessThanOrEqual(30 * 60)
+      expect(o.unloadS).toBeLessThanOrEqual(30 * 60)
+      expect(o.expiresAt - o.publishedAt).toBeLessThanOrEqual(2 * H)
+      expect(o.rush).toBeUndefined()
+    }
+  })
+  it('dopływają na bieżąco, póki trwa rozruch; po końcu nowe się nie pojawiają', () => {
+    const later = t0 + 3 * H
+    expect(at(later).length).toBeGreaterThan(0)
+    const end = t0 + H
+    expect(at(later, end).length).toBe(0)
+    expect(at(end + 10 * 60_000, end).every((o) => o.publishedAt < end)).toBe(true)
+  })
+  it('pojazd kupiony po rozruchu nic nie dokłada', () => {
+    const end = t0 + H
+    const late: StarterVehicle = { id: 'v-late', cls: 'van', since: end + 60_000 }
+    expect(at(end + 2 * 60_000, end, [late]).length).toBe(0)
+  })
+  it('każde da się odtworzyć z id', () => {
+    const ads = [...at(t0 + 3 * 60_000), ...at(t0 + H)]
+    for (const o of ads) expect(offerById(41, o.id)).toEqual(o)
+  })
+  it('koniec rozruchu: 2 dostarczone zlecenia na pojazd', () => {
+    expect(starterOver(5, 3)).toBe(false)
+    expect(starterOver(6, 3)).toBe(true)
+    expect(starterOver(3, 0)).toBe(false)
   })
 })

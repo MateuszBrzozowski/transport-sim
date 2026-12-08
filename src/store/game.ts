@@ -9,6 +9,7 @@ import { fetchRoute } from '../routing/osrm'
 import { type ClockState, gameTime, realtimeClock, withSpeed } from '../sim/clock'
 import { acceptOffer, cancelTerms, findJob, planLateness } from '../sim/contract'
 import { type BankLevel, bankLevel, bankTier, companyStats, leaseClass, LEASE_CLASS_NAMES, leaseLimit, leaseRefusal, marketFee, marketRequirements, reqMet } from '../sim/company'
+import { starterOver } from '../sim/ads'
 import { type CandidateMarket, activeCandidates, canDrive, hireCandidate, NIGHT_AWAY, startingDrivers } from '../sim/drivers'
 import { type Hos, withTacho } from '../sim/hos'
 import { atBaseAt, baseArrivalAt, buildPhases, cutQueue, firstDrive, hosAt, isLoaded, jobDepartsAt, jobEndsAt, jobEndsAtBase, phaseEndPos, queueEnd } from '../sim/job'
@@ -106,6 +107,8 @@ interface GameState {
   bankReached: BankLevel
   /** Od kiedy firma ma abonament giełdy (null = giełda zamknięta). */
   marketSince: number | null
+  /** Koniec rozruchu firmy (null = trwa): do tej chwili pojazdy dokładają krótkie ogłoszenia lokalne przy bazie (`ads.ts`). */
+  starterEndsAt: number | null
   // Tylko w pamięci (stan interfejsu)
   selection: Selection
   plan: Plan | null
@@ -323,6 +326,7 @@ function initialState(now: number, setup?: GameSetup) {
     foundedAt: now,
     bankReached: scenarioById(scenario).bankFloor as BankLevel,
     marketSince: scenarioById(scenario).marketOpen ? now : (null as number | null),
+    starterEndsAt: null as number | null,
     selection: null as Selection,
     plan: null as Plan | null,
     notices: [] as Notice[],
@@ -1247,7 +1251,11 @@ export const useGame = create<GameState>()(
             added.push({ at: now, important: true, text })
             notices.push(notify(text, 'ok', null))
           }
+          // Rozruch: koniec po 2 dostarczonych zleceniach na pojazd (tylko raz, na start gry).
+          const starterEndsAt =
+            get().starterEndsAt ?? (starterOver(companyStats(daily, get().foundedAt, now, money.balance).delivered, fleetVehicles.length) ? now : null)
           set({
+            starterEndsAt,
             daily,
             bankReached,
             vehicles: fleetVehicles,
@@ -1290,7 +1298,8 @@ export const useGame = create<GameState>()(
       // v2: sumy dzienne do wykresów, odtworzone z księgi operacji.
       // v3: rozwój firmy (założenie, poziom banku, abonament giełdy). Starsze gry mają giełdę od założenia.
       // v4: kierowcy busów bez tachografu (luźniejszy czas pracy).
-      version: 5,
+      // v6: rozruch firmy (krótkie ogłoszenia lokalne na start); trwające gry go nie dostają.
+      version: 6,
       migrate: (old, version) => {
         let s = old as Partial<GameState>
         if (version < 1) s = { ...s, started: true, scenario: 'test' }
@@ -1316,6 +1325,7 @@ export const useGame = create<GameState>()(
           const now = s.clock ? gameTime(s.clock, Date.now()) : Date.now()
           s = { ...s, drivers: (s.drivers ?? []).map((d) => (d.hos.noTacho ? { ...d, hos: { ...d.hos, weeklyRestEnd: Math.max(d.hos.weeklyRestEnd, now) } } : d)) }
         }
+        if (version < 6) s = { ...s, starterEndsAt: s.foundedAt ?? 0 }
         return s as GameState
       },
       partialize: (s) => ({
@@ -1342,6 +1352,7 @@ export const useGame = create<GameState>()(
         foundedAt: s.foundedAt,
         bankReached: s.bankReached,
         marketSince: s.marketSince,
+        starterEndsAt: s.starterEndsAt,
       }),
     },
   ),

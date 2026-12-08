@@ -100,6 +100,17 @@ więc przydział i kolejka działają tak samo. Id zaczyna się od „a”, nume
 - dłuższy załadunek przy przeprowadzkach (wnoszenie);
 - stawka 90% stawki giełdowej (szacunek, do strojenia).
 
+### Rozruch firmy (krótkie kursy lokalne na start), ustalenia 2026-12-08
+
+Żeby pierwsza chwila gry była „u siebie”: busy śmigają po okolicy po kilkadziesiąt minut, gracz poznaje załadunek, rozładunek
+i przydział, zamiast wysłać wszystko daleko i czekać godzinę. Gracz nie wie, że to rozruch.
+- tylko nowa gra (trwające gry go nie dostają, migracja zapisu v6); ogłoszeń z rozruchu nie wyróżniamy i niczego nie ukrywamy;
+- każdy pojazd zaraz po zakupie dokłada 3–4 ogłoszenia, potem ok. 1,4 na godzinę (o każdej porze);
+- kursy lokalne: załadunek do 20 km od bazy, dużo kursów po mieście; okno załadunku otwarte już w chwili ogłoszenia (pojazd można wysłać od razu), załadunek i rozładunek
+  najwyżej 30 min, wiszą 1–2 h; stawka zwykła (bez dopłaty); 80% pod klasę pojazdu;
+- koniec: 2 dostarczone zlecenia na pojazd (`starterOver`, `starterEndsAt` w zapisie); już widoczne wiszą do końca,
+  nowe się nie pojawiają, pojazd kupiony później nic nie dokłada. Rozruch nie wraca.
+
 ### Pilne zlecenia (ładunek od ręki), ustalenia 2026-12-08
 
 Nagroda dla gracza, który gra na bieżąco, bez odbierania czegokolwiek temu, kto planuje dzień z wyprzedzeniem i wychodzi.

@@ -19,6 +19,8 @@ import { haversineM } from './geo'
  * - okolice pojazdu (`av{slot}.{miasto}.{baza}.{i}`): tam, gdzie pojazd stoi albo skończy kolejkę; część jedzie w stronę bazy (powroty).
  * - pilne (`ar{slot}.{miasto}.{baza}.{klasa}.{k}.{i}`): ładunek od ręki, droższy, wisi krótko (`rushTerms` w `offerGen.ts`).
  *   Każdy pojazd ma własny strumień tam, gdzie będzie wolny (także w bazie), większość pasuje do jego klasy (bus / solówka).
+ * - rozruch (`as.{baza}.{klasa}.{pojazd}.{zakup}.{odcinek|b}.{i}`): tylko na start nowej gry, krótkie kursy lokalne przy bazie,
+ *   żeby gracz od razu miał co robić u siebie (`AdsFocus.starter`); kończy się po 2 dostarczonych zleceniach na pojazd.
  * Warstwy lokalne liczy się tylko dla miejscowości „w polu widzenia” (`AdsFocus`), ale każde ogłoszenie da się odtworzyć z samego id.
  */
 
@@ -102,7 +104,14 @@ interface Near {
   homeward?: { town: Town; chance: number }
   /** Udział busów (zamiast `SEGMENT_SHARE.van`), np. pilne pod klasę pojazdu. */
   vanShare?: number
+  /** Promień okolicy w km (domyślnie `NEAR_KM`). */
+  radiusKm?: number
 }
+
+/** Rodzaj ogłoszenia: zwykłe, pilne (ładunek od ręki) albo z rozruchu firmy (krótki kurs lokalny od zaraz). */
+type AdKind = 'normal' | 'rush' | 'starter'
+/** Rozruch: najdłuższy załadunek i rozładunek (min), żeby kursy były krótkie. */
+const STARTER_HANDLING_MIN = 30
 
 /** Miejscowości w promieniu `km` od `t` (z nią samą). */
 const nearby = (t: Town, km: number, towns: Town[] = TOWNS) => towns.filter((x) => haversineM(x.pos, t.pos) <= km * 1000)
@@ -115,13 +124,14 @@ export function makeAd(
   rand: () => number,
   towns: Town[] = TOWNS,
   near: Near | null = null,
-  rush = false,
+  kind: AdKind = 'normal',
 ): Offer {
   const segment = rand() < (near?.vanShare ?? SEGMENT_SHARE.van) ? 'van' : 'rigid'
-  const types = AD_TYPES.filter((t) => t.segment === segment)
+  const quick = kind === 'starter'
+  const types = AD_TYPES.filter((t) => t.segment === segment && (!quick || t.handlingMin[0] <= STARTER_HANDLING_MIN))
   const type = weightedPick(types, types.map((t) => t.w), rand)
   let reach = weightedPick<Reach>(['local', 'regional', 'national'], near ? near.reach : SEGMENT_REACH[segment], rand)
-  const around = near ? nearby(near.around, NEAR_KM, towns) : towns
+  const around = near ? nearby(near.around, near.radiusKm ?? NEAR_KM, towns) : towns
   // W okolicy: sama miejscowość częściej niż sąsiednie.
   const a = weightedPick(around, around.map((t) => adWeight(t) * (near && t.id === near.around.id ? 3 : 1)), rand)
   const home = near?.homeward && rand() < near.homeward.chance ? near.homeward.town : null
@@ -141,15 +151,23 @@ export function makeAd(
 
   const weightKg = Math.round((type.minKg + rand() * (type.maxKg - type.minKg)) / 50) * 50
   const pallets = type.kgPerPallet ? Math.min(segment === 'van' ? 10 : 18, Math.ceil(weightKg / type.kgPerPallet)) : 0
-  const loadS = pick(type.handlingMin, rand) * 60
-  const unloadS = pick(type.handlingMin, rand) * 60
+  const handling = quick ? type.handlingMin.filter((m) => m <= STARTER_HANDLING_MIN) : type.handlingMin
+  const loadS = pick(handling, rand) * 60
+  const unloadS = pick(handling, rand) * 60
 
   const driveH = estKm / 55 + (loadS + unloadS) / 3600
   const bodies = type.bodies
   const basePrice = (noise: number) => Math.round((offerPrice({ weightKg, pallets, bodies, estKm }, noise) * ADS_PRICE_FACTOR) / 10) * 10
   let loadFrom: number, loadTo: number, deliverBy: number, price: number, expiresAt: number
   let bonus = 0
-  if (rush) {
+  if (kind === 'starter') {
+    // Rozruch: okno załadunku już otwarte (od kwadransa przed ogłoszeniem), żeby od razu wysłać pojazd; wisi 1–2 h, stawka zwykła.
+    loadFrom = Math.floor(publishedAt / (15 * 60_000)) * 15 * 60_000
+    loadTo = loadFrom + pick([2, 3, 4], rand) * H
+    deliverBy = ceilHour(loadTo + (driveH + pick([2, 4], rand)) * H)
+    price = basePrice(rand() * 2 - 1)
+    expiresAt = Math.min(publishedAt + (1 + rand()) * H, loadTo - 30 * 60_000)
+  } else if (kind === 'rush') {
     // Ładunek od ręki: załadunek za chwilę, krótki termin, dopłata za pilność.
     const t = rushTerms(publishedAt, rand)
     ;({ loadFrom, loadTo, expiresAt } = t)
@@ -235,6 +253,74 @@ export interface AdsFocus {
   vehicles: string[]
   /** Pilne: jeden wpis na pojazd, w miejscowości, w której będzie wolny (koniec kolejki), z klasą pojazdu. */
   rush?: { town: string; cls: RushClass }[]
+  /** Rozruch firmy (tylko nowa gra): pojazdy z chwilą zakupu; `until` = koniec rozruchu (null: trwa). */
+  starter?: { until: number | null; vehicles: StarterVehicle[] }
+}
+
+export interface StarterVehicle {
+  id: string
+  cls: RushClass
+  /** Chwila zakupu (`finance.since`): od niej pojazd dokłada ogłoszenia rozruchu. */
+  since: number
+}
+
+/** Rozruch kończy się, gdy firma dostarczyła tyle zleceń na każdy pojazd floty. */
+export const STARTER_ORDERS_PER_VEHICLE = 2
+export const starterOver = (delivered: number, fleet: number) => fleet > 0 && delivered >= STARTER_ORDERS_PER_VEHICLE * fleet
+
+/** Rozruch: tyle ogłoszeń od razu po zakupie pojazdu (3–4), potem średnio tyle na odcinek (ok. 1,4 na godzinę). */
+const STARTER_BURST = 3
+const STARTER_PER_SLOT = 0.35
+const STARTER_RADIUS_KM = 20
+/** Rozruch: ogłoszenia wiszą najwyżej 2 h. */
+const STARTER_LIFE_MS = 2 * H
+
+/**
+ * Ogłoszenia rozruchu pojazdu `v`: `slot` = null to te od razu po zakupie, inaczej z odcinka `slot`.
+ * Krótkie kursy lokalne w okolicy bazy (do 20 km), z krótkim załadunkiem, 80% pod klasę pojazdu.
+ */
+export function slotStarterAds(seed: number, baseTown: string, v: StarterVehicle, slot: number | null): Offer[] {
+  const salt = [...`s${v.id}.${v.since}`].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 13)
+  const rand = mulberry32(hashSeed(seed ^ salt, slot ?? -1))
+  const n = slot === null ? STARTER_BURST + (rand() < 0.5 ? 1 : 0) : Math.min(6, poisson(STARTER_PER_SLOT, rand))
+  const near: Near = { around: townById(baseTown), reach: [1, 0, 0], vanShare: RUSH_VAN_SHARE[v.cls], radiusKm: STARTER_RADIUS_KM }
+  const ads: Offer[] = []
+  for (let i = 0; i < n; i++) {
+    const publishedAt = slot === null ? v.since : slot * ADS_SLOT_MS + Math.floor(rand() * ADS_SLOT_MS)
+    const id = `as.${baseTown}.${v.cls}.${v.id}.${v.since}.${slot ?? 'b'}.${i}`
+    const no = 800_000 + (Math.floor(v.since / 1000 + (slot ?? 0) * 17 + i * 7) % 100_000)
+    ads.push(makeAd(id, no, publishedAt, rand, TOWNS, near, 'starter'))
+  }
+  return ads
+}
+
+const starterCache = new Map<string, Offer[]>()
+function cachedStarter(seed: number, baseTown: string, v: StarterVehicle, slot: number | null): Offer[] {
+  const key = `${seed}:${baseTown}:${v.cls}:${v.id}:${v.since}:${slot ?? 'b'}`
+  let ads = starterCache.get(key)
+  if (!ads) {
+    ads = slotStarterAds(seed, baseTown, v, slot)
+    starterCache.set(key, ads)
+    if (starterCache.size > 4000) starterCache.delete(starterCache.keys().next().value!)
+  }
+  return ads
+}
+
+/** Ogłoszenia rozruchu z odcinków, które mogą jeszcze wisieć w chwili `now` (filtr „wisi” i „wzięte” robi `activeAds`). */
+function starterAds(seed: number, baseTown: string, starter: NonNullable<AdsFocus['starter']>, now: number): Offer[] {
+  const out: Offer[] = []
+  const end = starter.until ?? Infinity
+  // Po rozruchu wszystko już zeszło (ogłoszenia z rozruchu wiszą najwyżej 2 h).
+  if (now > end + STARTER_LIFE_MS) return out
+  for (const v of starter.vehicles) {
+    // Pojazd kupiony po rozruchu nic nie dokłada.
+    if (v.since >= end) continue
+    out.push(...cachedStarter(seed, baseTown, v, null))
+    const first = Math.max(Math.floor(v.since / ADS_SLOT_MS) + 1, Math.floor((now - STARTER_LIFE_MS) / ADS_SLOT_MS))
+    const last = Math.min(Math.floor(now / ADS_SLOT_MS), Math.floor(end / ADS_SLOT_MS))
+    for (let s = first; s <= last; s++) for (const o of cachedStarter(seed, baseTown, v, s)) if (o.publishedAt < end) out.push(o)
+  }
+  return out
 }
 
 /** Pilne ogłoszenia `k`-tego pojazdu klasy `cls` wolnego w `town`, z odcinka `slot`. */
@@ -252,7 +338,7 @@ export function slotRushAds(seed: number, slot: number, baseTown: string, townId
     const publishedAt = start + Math.floor(rand() * ADS_SLOT_MS)
     const id = `ar${slot}.${town.id}.${baseTown}.${cls}.${k}.${i}`
     const no = 900_000 + ((slot * 53 + k * 331 + i * 7 + town.id.length * 211) % 100_000)
-    ads.push(makeAd(id, no, publishedAt, rand, TOWNS, near, true))
+    ads.push(makeAd(id, no, publishedAt, rand, TOWNS, near, 'rush'))
   }
   return ads
 }
@@ -339,11 +425,22 @@ export function activeAds(seed: number, now: number, taken: ReadonlySet<string> 
     for (const t of vehicleTowns) for (const o of cachedNear(seed, s, focus.base, t)) add(o)
     if (s >= firstRush) for (const r of rush) for (const o of cachedRush(seed, s, focus.base, r.town, r.cls, r.k)) add(o)
   }
+  if (focus?.starter) for (const o of starterAds(seed, focus.base, focus.starter, now)) add(o)
   return out
 }
 
 /** Ogłoszenie o danym id (każda warstwa), także już zdjęte. */
 export function adById(seed: number, id: string): Offer | null {
+  if (id.startsWith('as.')) {
+    const [, base, cls, vid, since, slot] = id.split('.')
+    if (!['van', 'rigid', 'any'].includes(cls)) return null
+    try {
+      const v: StarterVehicle = { id: vid, cls: cls as RushClass, since: Number(since) }
+      return cachedStarter(seed, base, v, slot === 'b' ? null : Number(slot)).find((o) => o.id === id) ?? null
+    } catch {
+      return null
+    }
+  }
   if (id.startsWith('ar')) {
     const [slotPart, town, base, cls, k] = id.slice(2).split('.')
     const slot = Number(slotPart)

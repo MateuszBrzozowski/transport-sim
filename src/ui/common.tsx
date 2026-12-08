@@ -1,7 +1,7 @@
 import { type ReactNode, useLayoutEffect, useMemo, useRef } from 'react'
 import { type Lateness, STAGE_NAMES, type Stage } from '../sim/contract'
 import { nearestTown } from '../data/places'
-import { type RushClass, activeAds } from '../sim/ads'
+import { type RushClass, type StarterVehicle, activeAds } from '../sim/ads'
 import { queueEnd } from '../sim/job'
 import { activeOffers } from '../sim/market'
 import type { Offer, Order, Trailer, Vehicle } from '../sim/types'
@@ -79,14 +79,26 @@ export function useAds(): { offers: Offer[]; now: number } {
     .map((v) => `${nearestTown(queueEnd(v, now).pos).id}:${rushClass(v)}`)
     .sort()
     .join(',')
+  // Rozruch: pojazdy z chwilą zakupu (klucz tekstowy, żeby memo nie liczyło od nowa przy każdej zmianie floty).
+  const starterUntil = useGame((s) => s.starterEndsAt)
+  const starterKey = vehicles.map((v) => `${v.id}:${rushClass(v)}:${v.finance.since}`).join(',')
   const offers = useMemo(
     () =>
       activeAds(seed, now, new Set(orders.map((o) => o.id)), {
         base: baseTown,
         vehicles: focusKey ? focusKey.split(',') : [],
         rush: rushKey ? rushKey.split(',').map((e) => ({ town: e.split(':')[0], cls: e.split(':')[1] as RushClass })) : [],
+        starter: {
+          until: starterUntil,
+          vehicles: starterKey
+            ? starterKey.split(',').map((e): StarterVehicle => {
+                const [id, cls, since] = e.split(':')
+                return { id, cls: cls as RushClass, since: Number(since) }
+              })
+            : [],
+        },
       }),
-    [seed, now, orders, baseTown, focusKey, rushKey],
+    [seed, now, orders, baseTown, focusKey, rushKey, starterKey, starterUntil],
   )
   return { offers, now }
 }

@@ -232,10 +232,10 @@ function Assign({ order, now }: { order: Order; now: number }) {
     .map((opt) => ({ ...opt, v: vehicles.find((x) => x.id === opt.vehicleId)!, t: trailers.find((x) => x.id === opt.trailerId) ?? null }))
     .sort((x, y) => x.estArrival - y.estArrival)
   const fits = options.filter((o) => !o.problem)
-  // Szacunek paliwa przed wyznaczeniem tras: dojazd w linii prostej × 1,2, trasa A→B z OSRM albo szacunkowa.
+  // Szacunek kosztów jazdy przed wyznaczeniem tras: dojazd w linii prostej × 1,2, trasa A→B z OSRM albo szacunkowa.
   const abM = aToB?.status === 'ready' ? aToB.value.distanceM : order.estKm * 1000
   const estFuel = (v: Vehicle, from: { pos: [number, number]; trailerId: string | null }) =>
-    fuelFor(v, !!from.trailerId, estRoadM(from.pos, order.from.pos) + abM).cost
+    fuelFor(v, !!from.trailerId, estRoadM(from.pos, order.from.pos) + abM).total
   const misfits = options.filter((o) => o.problem)
   const swaps = swapOptions(order, vehicles, trailers, drivers)
   const planned = vehicles.find((x) => x.id === plan?.vehicleId)
@@ -291,7 +291,7 @@ function Assign({ order, now }: { order: Order; now: number }) {
                 {estArrival > order.loadTo && ' (po oknie)'}
               </span>
               <span className="estimate">
-                ≈ wynik {fmtMoney(order.price - estFuel(v, from))} (paliwo ≈ {fmtMoney(estFuel(v, from))})
+                ≈ wynik {fmtMoney(order.price - estFuel(v, from))} (koszty jazdy ≈ {fmtMoney(estFuel(v, from))})
               </span>
             </button>
           </li>
@@ -358,6 +358,14 @@ function Assign({ order, now }: { order: Order; now: number }) {
                   kursu = {Math.round(fuel.km)} km, {Math.round(fuel.litres)} l)
                 </span>
               </dd>
+              {fuel.road > 0 && (
+                <>
+                  <dt>Drogi i serwis</dt>
+                  <dd>
+                    {fmtMoney(-fuel.road)} <span className="muted">(e-TOLL, opony, serwis)</span>
+                  </dd>
+                </>
+              )}
               {latePenalty > 0 && (
                 <>
                   <dt>Kara</dt>
@@ -366,8 +374,8 @@ function Assign({ order, now }: { order: Order; now: number }) {
               )}
               <dt>Wynik kursu</dt>
               <dd>
-                <strong className={order.price - fuel.cost - latePenalty < 0 ? 'money-minus' : 'money-plus'}>
-                  {fmtMoney(order.price - fuel.cost - latePenalty)}
+                <strong className={order.price - fuel.total - latePenalty < 0 ? 'money-minus' : 'money-plus'}>
+                  {fmtMoney(order.price - fuel.total - latePenalty)}
                 </strong>{' '}
                 <span className="muted">bez kosztów stałych</span>
               </dd>
@@ -417,7 +425,7 @@ function CoupleRow({ v, t, title }: { v: Vehicle; t: Trailer; title: ReactNode }
         <span>
           {here
             ? `podepnie od ręki (${where})`
-            : `dojedzie po nią (${where}), ≈ ${fmtDuration(estDriveMs(v, v.pos, t.pos) / 1000)}, paliwo ≈ ${fmtMoney(fuel!.cost)}`}
+            : `dojedzie po nią (${where}), ≈ ${fmtDuration(estDriveMs(v, v.pos, t.pos) / 1000)}, koszty jazdy ≈ ${fmtMoney(fuel!.total)}`}
           {old && ` · zostawi ${old.name} ${here ? 'tutaj' : 'na jej miejscu'}`}
         </span>
         {loading && <span>Wyznaczam trasę…</span>}
@@ -795,7 +803,7 @@ function ReturnToBase({ v, now }: { v: Vehicle; now: number }) {
       <button
         disabled={loading}
         onClick={() => run(() => returnToBase(v.id))}
-        title={`Powrót do bazy${v.jobs.length ? ` po kolejce, z: ${end.locName}` : ''}: ≈ ${Math.round(fuel.km)} km, paliwo ≈ ${fmtMoney(fuel.cost)} (naliczane po dojeździe)`}
+        title={`Powrót do bazy${v.jobs.length ? ` po kolejce, z: ${end.locName}` : ''}: ≈ ${Math.round(fuel.km)} km, koszty jazdy ≈ ${fmtMoney(fuel.total)} (naliczane po dojeździe)`}
       >
         {loading ? 'Wyznaczam trasę…' : v.jobs.length ? '⌂ Po kolejce do bazy' : '⌂ Wróć do bazy'}
       </button>

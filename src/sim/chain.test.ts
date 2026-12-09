@@ -71,13 +71,14 @@ describe('planChain', () => {
     expect(chain.steps[1].emptyM).toBeLessThan(1000)
     expect(chain.totals.price).toBe(1000)
   })
-  it('wynik: stawka − paliwo (z pustym dojazdem) − kara', () => {
+  it('wynik: stawka − koszty jazdy (z pustym dojazdem) − kara', () => {
     const v = bus()
     const start = { ...queueEnd(v, T0), at: T0 }
     const far = offer('1', CZESTOCHOWA, LODZ)
     const [s] = planChain(v, null, start, [far]).steps
     expect(s.emptyM).toBeGreaterThan(100_000)
-    expect(s.profit).toBe(1000 - s.fuel.cost - s.penalty)
+    expect(s.profit).toBe(1000 - s.fuel.total - s.penalty)
+    expect(s.fuel.total).toBe(s.fuel.cost + s.fuel.road)
     expect(s.fuel.km).toBeCloseTo((s.emptyM + 100_000) / 1000)
   })
 })

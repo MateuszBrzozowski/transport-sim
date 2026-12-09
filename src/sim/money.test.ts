@@ -30,16 +30,16 @@ describe('stawki', () => {
   it('opłata za kurs + km × stawka, z dopłatą za zabudowę', () => {
     const tarp = { weightKg: 20000, pallets: 33, bodies: ['tarp' as const] }
     // Łódź–Częstochowa, pełny ładunek
-    expect(offerPrice({ ...tarp, estKm: 125 }, 0)).toBe(1200)
-    expect(offerPrice({ ...tarp, estKm: 400 }, 0)).toBe(2850)
+    expect(offerPrice({ ...tarp, estKm: 125 }, 0)).toBe(1230)
+    expect(offerPrice({ ...tarp, estKm: 400 }, 0)).toBe(2930)
     expect(offerPrice({ ...tarp, estKm: 10 }, 0)).toBe(510)
-    expect(offerPrice({ ...tarp, bodies: ['reefer'], estKm: 400 }, 0)).toBe(3420)
+    expect(offerPrice({ ...tarp, bodies: ['reefer'], estKm: 400 }, 0)).toBe(3520)
     // Towar na plandekę lub chłodnię: bez dopłaty (wg tańszej zabudowy).
-    expect(offerPrice({ ...tarp, bodies: ['tarp', 'reefer'], estKm: 400 }, 0)).toBe(2850)
-    expect(offerPrice({ ...tarp, estKm: 400 }, 1)).toBe(3280)
-    expect(offerPrice({ weightKg: 800, pallets: 4, bodies: ['box'], estKm: 125 }, 0)).toBe(360)
+    expect(offerPrice({ ...tarp, bodies: ['tarp', 'reefer'], estKm: 400 }, 0)).toBe(2930)
+    expect(offerPrice({ ...tarp, estKm: 400 }, 1)).toBe(3370)
+    expect(offerPrice({ weightKg: 800, pallets: 4, bodies: ['box'], estKm: 125 }, 0)).toBe(400)
     // Bus: ponad 5 palet (tylko plandeka) +30%.
-    expect(offerPrice({ weightKg: 800, pallets: 8, bodies: ['tarp', 'box'], estKm: 125 }, 0)).toBe(460)
+    expect(offerPrice({ weightKg: 800, pallets: 8, bodies: ['tarp', 'box'], estKm: 125 }, 0)).toBe(510)
   })
   it('krótkie kursy droższe za km niż długie', () => {
     const tarp = { weightKg: 20000, pallets: 33, bodies: ['tarp' as const] }
@@ -51,7 +51,7 @@ describe('stawki', () => {
     for (const o of offers) {
       expect(o.price).toBeGreaterThanOrEqual(100)
       // Na dłuższych kursach zł/km bliskie rynkowemu (najwyżej: laweta +40%, szum +15%, opłata za kurs).
-      if (o.estKm >= 200) expect(o.price / o.estKm).toBeLessThan((6 + 450 / 200) * 1.4 * 1.15 + 0.1)
+      if (o.estKm >= 200) expect(o.price / o.estKm).toBeLessThan((6.2 + 450 / 200) * 1.4 * 1.15 + 0.1)
     }
   })
 })
@@ -59,7 +59,11 @@ describe('stawki', () => {
 describe('paliwo', () => {
   it('ciągnik z naczepą pali więcej niż solo', () => {
     const tractor = byName('301')
-    expect(fuelFor(tractor, true, 100_000)).toEqual({ km: 100, litres: 30, cost: 186 })
+    // 30 l × 5 zł; drogi i serwis: 0,4 ciągnik + 0,1 naczepa + 0,2 e-TOLL za km.
+    expect(fuelFor(tractor, true, 100_000)).toEqual({ km: 100, litres: 30, cost: 150, road: 70, total: 220 })
+    expect(fuelFor(tractor, false, 100_000).road).toBe(60)
+    // Bus do 3,5 t nie płaci e-TOLL.
+    expect(fuelFor(byName('101'), false, 100_000).road).toBe(20)
     expect(fuelFor(tractor, false, 100_000).litres).toBe(25)
     expect(fuelFor(byName('101'), false, 100_000).litres).toBe(10)
   })

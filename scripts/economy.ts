@@ -117,6 +117,7 @@ const mondayMorning = (t: number) => new Date(t).setHours(24 + 6, 0, 0, 0)
 interface Result {
   income: number
   fuel: number
+  road: number
   orders: number
   loadedKm: number
   emptyKm: number
@@ -133,7 +134,7 @@ function run(setup: Setup, seed: number, variant: Variant): Result {
   let place = BASE.name
   const taken = new Set<string>()
   const end = START + DAYS * DAY
-  const r: Result = { income: 0, fuel: 0, orders: 0, loadedKm: 0, emptyKm: 0, nightsAway: 0 }
+  const r: Result = { income: 0, fuel: 0, road: 0, orders: 0, loadedKm: 0, emptyKm: 0, nightsAway: 0 }
   // Pozycja o 2:00 każdej nocy (do diet za noclegi poza bazą).
   let night = START + DAY + 2 * H
   const nights: LngLat[] = []
@@ -172,6 +173,7 @@ function run(setup: Setup, seed: number, variant: Variant): Result {
       taken.add(best.offer.id)
       r.income += priceIn(variant, best.offer)
       r.fuel += s.fuel.cost
+      r.road += s.fuel.road
       r.orders++
       r.loadedKm += best.offer.estKm
       r.emptyKm += s.emptyM / 1000
@@ -209,7 +211,7 @@ describe('ekonomia', () => {
     for (const variant of VARIANTS) {
       rows.push('', `== ${variant.label} ==`)
       rows.push(
-        ['Wariant'.padEnd(32), 'Cena', 'Kursy/tydz', 'km ład.', 'km pust.', 'Przychód', 'Paliwo', 'Kierowca', 'Diety', 'Leasing', 'Ubezp.', 'Giełda', 'ZYSK/tydz', 'Zysk/kurs', 'Zysk/1000 zł', 'Wpłata'].join(' | '),
+        ['Wariant'.padEnd(32), 'Cena', 'Kursy/tydz', 'km ład.', 'km pust.', 'Przychód', 'Paliwo', 'Drogi', 'Kierowca', 'Diety', 'Leasing', 'Ubezp.', 'Giełda', 'ZYSK/tydz', 'Zysk/kurs', 'Zysk/1000 zł', 'Wpłata'].join(' | '),
       )
       for (const setup of SETUPS) {
         const res = SEEDS.map((s) => run(setup, s, variant))
@@ -223,13 +225,14 @@ describe('ekonomia', () => {
         const week = {
           income: avg((r) => r.income),
           fuel: avg((r) => r.fuel),
+          road: avg((r) => r.road),
           wage: WAGE_DAY[LICENSE_FOR[cls]] * 7,
           diets: avg((r) => r.nightsAway) * NIGHT_AWAY,
           lease: (monthlyPerDay(lease.monthly) + (leaseT ? monthlyPerDay(leaseT.monthly) : 0)) * 7,
           ins: (insuranceDayFor(cls, v.price) + (tr ? insuranceDayFor('trailer', tr.price) : 0)) * 7,
           market: setup.market ? MARKET_FEE_DAY * 7 : 0,
         }
-        const profit = week.income - week.fuel - week.wage - week.diets - week.lease - week.ins - week.market
+        const profit = week.income - week.fuel - week.road - week.wage - week.diets - week.lease - week.ins - week.market
         const orders = avg((r) => r.orders)
         const down = lease.down + (leaseT?.down ?? 0)
         rows.push(
@@ -241,6 +244,7 @@ describe('ekonomia', () => {
             zl(avg((r) => r.emptyKm)),
             zl(week.income),
             zl(week.fuel),
+            zl(week.road),
             zl(week.wage),
             zl(week.diets),
             zl(week.lease),
@@ -254,7 +258,7 @@ describe('ekonomia', () => {
         )
       }
     }
-    writeFileSync('scripts/economy.out.txt', `\nModel ekonomii: ${DAYS} dni, baza ${BASE.name}, średnia z ${SEEDS.length} ziaren, kwoty na tydzień\n` + rows.join('\n'))
+    writeFileSync(process.env.ECON_OUT ?? 'scripts/economy.out.txt', `\nModel ekonomii: ${DAYS} dni, baza ${BASE.name}, średnia z ${SEEDS.length} ziaren, kwoty na tydzień\n` + rows.join('\n'))
   }, 600_000)
 })
 

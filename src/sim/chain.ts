@@ -52,7 +52,7 @@ export interface ChainStep {
   restMs: number
   fuel: Fuel
   penalty: number
-  /** Stawka − paliwo (z dojazdem) − kara. */
+  /** Stawka − koszty jazdy (paliwo, drogi i serwis, z dojazdem) − kara. */
   profit: number
   /** Oba odcinki (dojazd i kurs) policzone z prawdziwych tras. */
   exact: boolean
@@ -62,6 +62,7 @@ export interface Chain {
   steps: ChainStep[]
   /** Gdzie i kiedy pojazd skończy ostatni wykonalny kurs; `hos`: czas pracy kierowcy w tej chwili. */
   end: { at: number; pos: LngLat; place: string; hos: Hos | null }
+  /** `fuel`: koszty jazdy razem (paliwo, drogi i serwis). */
   totals: { price: number; fuel: number; penalty: number; profit: number; emptyKm: number; loadedKm: number; late: number }
 }
 
@@ -163,7 +164,7 @@ export function planChain(
       restMs: toA.restMs + load.restMs + toB.restMs + unload.restMs,
       fuel,
       penalty,
-      profit: offer.price - fuel.cost - penalty,
+      profit: offer.price - fuel.total - penalty,
       exact: empty.exact && loaded.exact,
     }
     steps.push(step)
@@ -173,7 +174,7 @@ export function planChain(
     pos = offer.to.pos
     place = offer.to.name
     totals.price += offer.price
-    totals.fuel += fuel.cost
+    totals.fuel += fuel.total
     totals.penalty += penalty
     totals.profit += step.profit
     totals.emptyKm += emptyM / 1000

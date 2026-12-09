@@ -117,6 +117,8 @@ export interface PeriodStats {
   period: Period
   income: number
   fuel: number
+  /** e-TOLL, serwis i opony. */
+  road: number
   /** Ubezpieczenie (ledger „fixed”). */
   insurance: number
   lease: number
@@ -124,7 +126,7 @@ export interface PeriodStats {
   penalty: number
   /** Zakup i sprzedaż pojazdów: poza wynikiem operacyjnym, pokazujemy osobno. */
   fleet: number
-  /** Koszty działalności (dodatnia liczba): paliwo, ubezpieczenie, leasing, kierowcy, kary. */
+  /** Koszty działalności (dodatnia liczba): paliwo, drogi i serwis, ubezpieczenie, leasing, kierowcy, kary. */
   costs: number
   /** Przychody − koszty działalności (bez zakupów i sprzedaży floty). */
   result: number
@@ -137,18 +139,19 @@ export interface PeriodStats {
 /** Zestawienie okresów z sum dziennych. */
 export function periodStats(daily: DailyTotals, list: Period[]): PeriodStats[] {
   return list.map((period) => {
-    const sum: Required<DayTotals> = { income: 0, fuel: 0, fixed: 0, lease: 0, fleet: 0, staff: 0, penalty: 0, orders: 0, late: 0, km: 0 }
+    const sum: Required<DayTotals> = { income: 0, fuel: 0, road: 0, fixed: 0, lease: 0, fleet: 0, staff: 0, penalty: 0, orders: 0, late: 0, km: 0 }
     // Dzień należy do okresu, jeśli jego początek jest w okresie (okresy zaczynają się o północy).
     for (let d = new Date(period.start); d.getTime() < period.end; d.setDate(d.getDate() + 1)) {
       const day = daily[dayKey(d.getTime() + 1)]
       if (!day) continue
       for (const k of Object.keys(day) as (keyof DayTotals)[]) sum[k] += day[k] ?? 0
     }
-    const costs = -(sum.fuel + sum.fixed + sum.lease + sum.staff + sum.penalty)
+    const costs = -(sum.fuel + sum.road + sum.fixed + sum.lease + sum.staff + sum.penalty)
     return {
       period,
       income: sum.income,
       fuel: -sum.fuel,
+      road: -sum.road,
       insurance: -sum.fixed,
       lease: -sum.lease,
       staff: -sum.staff,

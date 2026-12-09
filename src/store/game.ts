@@ -375,11 +375,15 @@ export const useGame = create<GameState>()(
         }
       }
       const book = (...entries: LedgerEntry[]) => entries.length && set(booked(entries))
-      const fuelEntry = (v: Vehicle, job: Job, at: number, until = Infinity): LedgerEntry | null => {
+      /** Paliwo oraz drogi i serwis za przejechane km zadania (do `until`). */
+      const driveEntries = (v: Vehicle, job: Job, at: number, until = Infinity): LedgerEntry[] => {
         const fuel = jobFuel(v, job, until)
-        if (fuel.cost <= 0) return null
         const what = job.kind === 'order' ? 'kurs' : job.kind === 'trailer' ? 'jazda po naczepę' : 'powrót do bazy'
-        return { at, amount: -fuel.cost, kind: 'fuel', text: `${v.name}: ${what}, ${Math.round(fuel.km)} km, ${Math.round(fuel.litres)} l` }
+        const km = `${Math.round(fuel.km)} km`
+        const out: LedgerEntry[] = []
+        if (fuel.cost > 0) out.push({ at, amount: -fuel.cost, kind: 'fuel', text: `${v.name}: ${what}, ${km}, ${Math.round(fuel.litres)} l` })
+        if (fuel.road > 0) out.push({ at, amount: -fuel.road, kind: 'road', text: `${v.name}: ${what}, ${km}` })
+        return out
       }
 
       const samePlan = (orderId: string, vehicleId: string) => {
@@ -524,8 +528,7 @@ export const useGame = create<GameState>()(
         const started = v.jobs[jobIndex] && now >= jobDepartsAt(v.jobs[jobIndex]) ? v.jobs[jobIndex] : null
         // Powrót przerwany w czasie odpoczynku w bazie: paliwo zaksięgowano już przy dojeździe.
         const arrived = started && baseArrivalAt(started)
-        const fuel = started && !(arrived && now >= arrived) && fuelEntry(v, started, now, now)
-        if (fuel) book(fuel)
+        if (started && !(arrived && now >= arrived)) book(...driveEntries(v, started, now, now))
         foldHos(v, now)
         const { vehicle, releasedOrderIds } = cutQueue(v, jobIndex, now, placeName)
         const released = new Set(releasedOrderIds)
@@ -1120,8 +1123,7 @@ export const useGame = create<GameState>()(
                 if (p.startAt === arrival && logged === job.phases.length - 1) {
                   // Powrót z odpoczynkiem: najpierw dojazd do bazy (zdarzenie i paliwo), potem odpoczynek.
                   added.push({ at: p.startAt, text: `${v.name}: w bazie` })
-                  const fuel = fuelEntry(v, job, p.startAt)
-                  if (fuel) entries.push(fuel)
+                  entries.push(...driveEntries(v, job, p.startAt))
                 }
                 added.push({ at: p.startAt, text: `${v.name}: ${p.label}` })
               }
@@ -1132,8 +1134,7 @@ export const useGame = create<GameState>()(
               // Zadanie zakończone: pojazd staje na końcu trasy, zaczyna kolejne z kolejki.
               const rest = v.jobs.slice(1)
               drivers = drivers.map((d) => (d.vehicleId === v.id ? { ...d, hos: hosAt(d.hos, [job], end) } : d))
-              const fuel = arrival === null && fuelEntry(v, job, end)
-              if (fuel) entries.push(fuel)
+              if (arrival === null) entries.push(...driveEntries(v, job, end))
               if (job.kind === 'order' && job.orderId) {
                 const order = orders.find((o) => o.id === job.orderId)
                 const late = order ? planLateness(order, job) : { load: false, delivery: false }

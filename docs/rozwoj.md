@@ -153,7 +153,7 @@ Nagroda dla gracza, który gra na bieżąco, bez odbierania czegokolwiek temu, k
 
 `npm run economy` (`scripts/economy.ts`, wynik w `scripts/economy.out.txt`): jeden pojazd przez 28 dni z bazy w Łodzi,
 „gracz” zachłanny (bierze kurs z największym zyskiem na godzinę, szacunek jak w koszyku, z czasem pracy kierowcy),
-średnia z 3 ziaren. Liczy przychód, paliwo, kierowcę, diety, leasing (10% wpłaty, 60 mies.), ubezpieczenie, abonament giełdy.
+średnia z 3 ziaren. Liczy przychód, paliwo, drogi i serwis, kierowcę, diety, leasing (10% wpłaty, 60 mies.), ubezpieczenie, abonament giełdy.
 Prawdziwy gracz osiąga ok. 60% wyniku modelu (śpi, nie reaguje od razu): model daje ok. 6,7–8,4 tys. zł zysku na bus tygodniowo,
 użytkownik miał ok. 4 tys.
 
@@ -193,6 +193,34 @@ Wynik modelu po wszystkich zmianach (zysk na tydzień na pojazd, „Zasady z gry
 | Bus plandeka | 2,5 tys. | 3,3 tys. | ok. 210 zł | 19 zł |
 | Solówka firanka | 3,3 tys. | 4,4 tys. | ok. 420 zł | 12 zł |
 | Zestaw firanka | | 5,0 tys. (sama giełda) | ok. 590 zł | 7,5 zł |
+
+### Ekonomia bliżej rynku (2026-12-09)
+
+Użytkownik: 3 busy zarabiały tyle co zestaw, a stawki w grze są niższe niż rynkowe. Widełki krajowe 2026 netto, które znalazł:
+bus do 3,5 t 2,30–4 zł/km (lokalnie ryczałtem 100–400 zł), solówka 5–7 zł/km, zestaw poniżej 150 km 6–9, 150–400 km 5–7,
+ponad 400 km 4,5–6,5 zł/km; ekspres i konkretna godzina +kilkanaście–kilkadziesiąt %.
+
+Zmiany:
+1. **Kierowca busa według ustawy o czasie pracy kierowców** (docs/kierowcy.md): 11 h odpoczynku, do 10 h jazdy dziennie,
+   48 h w tygodniu, przerwa 30 min po 6 h. Wcześniej jeździł do 15 h dziennie, ok. 4500 km tygodniowo (zestaw ok. 2450), teraz ok. 3200.
+2. **Koszty, których brakowało: „Drogi i serwis”** (`roadPerKm`): serwis i opony za km, e-TOLL powyżej 3,5 t. Paliwo netto 5 zł/l
+   zamiast 6,20 brutto (reszta cen w grze jest netto). Bez tych kosztów rynkowe stawki dawały ok. 30% marży, dużo więcej niż w rzeczywistości.
+3. **Stawki:** bus 120 zł + 2,20 zł/km, solówka 250 + 4,60, zestaw 450 + 6,20. Bus i solówka mieszczą się w widełkach.
+   Zestaw jest w górnej części (ok. 8 zł/km na średnim kursie ok. 230 km), bo w grze nie ma tras międzynarodowych ani stałych
+   kontraktów, które w rzeczywistości dają mu przewagę; przy środku widełek jeden zestaw zarabiał ok. 1,1 tys. zł tygodniowo, mniej niż bus.
+4. **Leasing:** dodatkowa opcja wpłaty 5% (domyślnie dalej 10%), żeby pierwszy kupiony bus nie wymagał kilku dni oszczędzania.
+
+Wynik modelu („Zasady z gry”, zysk na tydzień na pojazd), cel bus : solówka : zestaw ≈ 1 : 1,6 : 2,5:
+
+| Pojazd | Ogłoszenia | Ogłoszenia + giełda | Zysk na kurs | Zysk na 1000 zł ceny |
+|---|---|---|---|---|
+| Bus blaszak | 1,7 tys. | 2,1 tys. | ok. 175 zł | 18 zł |
+| Bus plandeka | 1,5 tys. | 2,2 tys. | ok. 180 zł | 12 zł |
+| Solówka firanka | 2,1 tys. | 3,3 tys. | ok. 300 zł | 8,6 zł |
+| Zestaw firanka | | 4,9 tys. (sama giełda) | ok. 585 zł | 7,3 zł |
+
+Wychodzi 1 : 1,5 : 2,3. Bus dalej ma najlepszy zwrot z ceny pojazdu, jak w rzeczywistości.
+Na później: doładunki (LTL) wyceniane od palety lub kilograma.
 
 - Większy pojazd zarabia więcej i wymaga mniej planowania na złotówkę (zysk na kurs rośnie z klasą).
 - Zysk na 1000 zł ceny maleje z klasą: mała flota jest tania, duża wymaga kapitału (i banku).

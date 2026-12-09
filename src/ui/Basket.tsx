@@ -229,8 +229,15 @@ Uwaga: wg szacunku ${plural(lateCount, 'spóźni', 'spóźnią', 'spóźni')} si
     { key: 'price', label: 'Stawka', render: (r) => (r.offer ? fmtMoney(r.offer.price) : '–'), align: 'right' },
     {
       key: 'fuel',
-      label: 'Paliwo',
-      render: (r) => (r.step && !r.step.problem ? <span className="sub">{fmtMoney(-r.step.fuel.cost)}</span> : '–'),
+      label: 'Koszty jazdy',
+      render: (r) =>
+        r.step && !r.step.problem ? (
+          <span className="sub" title={`Paliwo ${fmtMoney(r.step.fuel.cost)}, drogi i serwis ${fmtMoney(r.step.fuel.road)}`}>
+            {fmtMoney(-r.step.fuel.total)}
+          </span>
+        ) : (
+          '–'
+        ),
       align: 'right',
     },
     {
@@ -384,7 +391,7 @@ function Summary({ chain, now, start, vehicleName, exact }: { chain: Chain; now:
       )}
       {tile('Km puste / z ładunkiem', `${Math.round(t.emptyKm)} / ${Math.round(t.loadedKm)}`)}
       {tile('Stawki', fmtMoney(t.price))}
-      {tile('Paliwo', fmtMoney(-t.fuel), 'money-minus')}
+      {tile('Koszty jazdy', fmtMoney(-t.fuel), 'money-minus', 'Paliwo oraz drogi i serwis (e-TOLL, opony, serwis), z dojazdami')}
       {t.penalty > 0 && tile('Kary', fmtMoney(-t.penalty), 'money-minus')}
       {tile('Wynik', fmtMoney(t.profit), t.profit < 0 ? 'money-minus' : 'money-plus')}
       {tile('Spóźnione', t.late ? `${t.late}` : 'brak', t.late ? 'money-minus' : '')}

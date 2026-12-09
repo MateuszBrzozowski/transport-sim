@@ -1,7 +1,7 @@
 import { driveElapsedS, unloadPhase } from './job'
 import type { Job, Offer, Phase, Vehicle } from './types'
 import { catalogVehicle } from '../data/catalog'
-import { type Body, vehicleModel } from './vehicles'
+import { type Body, type VehicleClass, vehicleModel } from './vehicles'
 
 /**
  * Pieniądze: stawki ofert, paliwo, koszty stałe i kary. Kwoty w złotych.
@@ -18,15 +18,16 @@ export type LoadTier = 'van' | 'rigid' | 'full'
 
 /**
  * Stawka = opłata za kurs + km × stawka za km. Opłata za kurs pokrywa załadunek, rozładunek i dojazd,
- * więc krótkie kursy są droższe za km, a długie tańsze (jak na rynku: ok. 5–6,5 zł/km dla zestawu w kraju).
+ * więc krótkie kursy są droższe za km, a długie tańsze, jak na rynku.
  *
- * Strojone modelem ekonomii (`npm run economy`, docs/rozwoj.md, 2026-12-07): bus na dolnej granicy rynku,
- * solówka i zestaw na górnej, żeby większy pojazd zarabiał więcej niż bus (wcześniej solówka dawała 1/5 busa).
- * Na kurs 100 km: bus ok. 310 zł, solówka ok. 750 zł, zestaw ok. 1050 zł.
+ * Rynek krajowy 2026, netto (docs/rozwoj.md, „Model ekonomii”): bus 2,30–4 zł/km, lokalnie ryczałtem 100–400 zł;
+ * solówka 5–7 zł/km; zestaw poniżej 150 km 6–9, 150–400 km 5–7, ponad 400 km 4,5–6,5 zł/km.
+ * Strojone modelem ekonomii (`npm run economy`, 2026-12-09) razem z kosztami „Drogi i serwis”: bus i solówka w widełkach,
+ * zestaw w górnej części (gra nie ma tras międzynarodowych ani stałych kontraktów, które w rzeczywistości dają mu przewagę).
+ * Na kurs 100 km: bus ok. 340 zł, solówka ok. 710 zł, zestaw ok. 1070 zł.
  */
-export const PER_TRIP: Record<LoadTier, number> = { van: 120, rigid: 300, full: 450 }
-/** Bus: ok. 1,9–2,8 zł/km w kraju wg poradników branżowych (2025); solówka ok. 3,5–4,5; zestaw ok. 5–6,5. */
-export const RATE_PER_KM: Record<LoadTier, number> = { van: 1.9, rigid: 4.5, full: 6 }
+export const PER_TRIP: Record<LoadTier, number> = { van: 120, rigid: 250, full: 450 }
+export const RATE_PER_KM: Record<LoadTier, number> = { van: 2.2, rigid: 4.6, full: 6.2 }
 /** Dopłata za specjalną zabudowę (ułamek stawki). */
 export const BODY_SURCHARGE: Partial<Record<Body, number>> = { reefer: 0.2, tank: 0.25, silo: 0.25, lowbed: 0.4 }
 /**
@@ -64,10 +65,10 @@ export const isFlatPrice = (o: Pick<Offer, 'weightKg' | 'pallets' | 'bodies' | '
   return o.estKm * RATE_PER_KM[tier] < PER_TRIP[tier]
 }
 
-// ── Paliwo ─────────────────────────────────────────────────────────────
+// ── Koszty jazdy: paliwo, drogi i serwis ───────────────────────────────
 
-/** Cena oleju napędowego, zł/l. */
-export const FUEL_PRICE = 6.2
+/** Cena oleju napędowego netto, zł/l (ok. 6,1 zł brutto na stacji; firma odlicza VAT, a stawki i ceny w grze są netto). */
+export const FUEL_PRICE = 5
 /** Ciągnik z naczepą pali więcej niż solo (model podaje spalanie solo). */
 export const TRACTOR_WITH_TRAILER_L100 = 30
 
@@ -78,16 +79,38 @@ export function fuelL100(v: Vehicle, withTrailer: boolean): number {
   return Math.round(base * catalogVehicle(v.catalogId).fuel * 10) / 10
 }
 
+/**
+ * Serwis, opony i części, zł/km (szacunek: bus ok. 0,15–0,25, solówka 0,3–0,4, ciągnik 0,35–0,45; naczepa: opony i hamulce).
+ */
+export const WEAR_PER_KM: Record<VehicleClass, number> = { van: 0.2, rigid: 0.35, tractor: 0.4 }
+export const TRAILER_WEAR_PER_KM = 0.1
+/**
+ * e-TOLL, zł na każdy km trasy (pojazdy powyżej 3,5 t). Stawka dla DMC od 12 t, EURO 6 to ok. 0,4 zł/km, ale płatne są
+ * tylko autostrady i część dróg ekspresowych i krajowych; przyjmujemy, że ok. połowa trasy. Bus do 3,5 t nie płaci.
+ */
+export const TOLL_PER_KM: Record<VehicleClass, number> = { van: 0, rigid: 0.2, tractor: 0.2 }
+
+/** Drogi i serwis, zł/km: e-TOLL i zużycie pojazdu (z naczepą, gdy ją ciągnie). */
+export function roadPerKm(v: Vehicle, withTrailer: boolean): number {
+  const cls = vehicleModel(v).cls
+  return WEAR_PER_KM[cls] + TOLL_PER_KM[cls] + (cls === 'tractor' && withTrailer ? TRAILER_WEAR_PER_KM : 0)
+}
+
+/** Koszty przejechanych km: paliwo (`cost`) i drogi z serwisem (`road`); `total` to oba razem. */
 export interface Fuel {
   km: number
   litres: number
   cost: number
+  road: number
+  total: number
 }
 
 export function fuelFor(v: Vehicle, withTrailer: boolean, meters: number): Fuel {
   const km = meters / 1000
   const litres = (km * fuelL100(v, withTrailer)) / 100
-  return { km, litres, cost: Math.round(litres * FUEL_PRICE) }
+  const cost = Math.round(litres * FUEL_PRICE)
+  const road = Math.round(km * roadPerKm(v, withTrailer))
+  return { km, litres, cost, road, total: cost + road }
 }
 
 /** Ile metrów przejechał pojazd w etapach jazdy do chwili `until` (część etapu proporcjonalnie do czasu jazdy, bez postojów). */
@@ -151,11 +174,12 @@ export function jobLatePenalty(order: Pick<Offer, 'price' | 'deliverBy'>, job: J
 
 // ── Księga ─────────────────────────────────────────────────────────────
 
-export type LedgerKind = 'income' | 'fuel' | 'fixed' | 'lease' | 'fleet' | 'staff' | 'penalty'
+export type LedgerKind = 'income' | 'fuel' | 'road' | 'fixed' | 'lease' | 'fleet' | 'staff' | 'penalty'
 
 export const LEDGER_NAMES: Record<LedgerKind, string> = {
   income: 'Przychody',
   fuel: 'Paliwo',
+  road: 'Drogi i serwis',
   fixed: 'Ubezpieczenie',
   lease: 'Leasing',
   fleet: 'Zakup i sprzedaż',
@@ -173,7 +197,7 @@ export interface LedgerEntry {
 
 /** Sumy operacji wg rodzaju od chwili `since`. */
 export function ledgerSums(ledger: LedgerEntry[], since: number): Record<LedgerKind, number> & { total: number } {
-  const sums = { income: 0, fuel: 0, fixed: 0, lease: 0, fleet: 0, staff: 0, penalty: 0, total: 0 }
+  const sums = { income: 0, fuel: 0, road: 0, fixed: 0, lease: 0, fleet: 0, staff: 0, penalty: 0, total: 0 }
   for (const e of ledger) {
     if (e.at < since) continue
     sums[e.kind] += e.amount

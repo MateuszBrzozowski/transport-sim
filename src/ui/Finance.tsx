@@ -102,6 +102,7 @@ export function FinanceTab({ now }: { now: number }) {
     { key: 'p', label: 'Okres', render: (s) => <span className="nowrap">{s.period.title}{s === cur ? ' (w toku)' : ''}</span>, sort: (s) => s.period.start },
     { key: 'inc', label: 'Przychody', render: (s) => fmtMoney(s.income), sort: (s) => s.income, align: 'right' },
     { key: 'fuel', label: 'Paliwo', render: (s) => fmtMoney(-s.fuel), sort: (s) => s.fuel, align: 'right' },
+    { key: 'road', label: 'Drogi i serwis', render: (s) => fmtMoney(-s.road), sort: (s) => s.road, align: 'right' },
     { key: 'lease', label: 'Leasing', render: (s) => fmtMoney(-s.lease), sort: (s) => s.lease, align: 'right' },
     { key: 'ins', label: 'Ubezp.', render: (s) => fmtMoney(-s.insurance), sort: (s) => s.insurance, align: 'right' },
     { key: 'staff', label: 'Kierowcy', render: (s) => fmtMoney(-s.staff), sort: (s) => s.staff, align: 'right' },
@@ -169,7 +170,7 @@ export function FinanceTab({ now }: { now: number }) {
           ))}
         </div>
         <span className="muted small">
-          Wynik = przychody − paliwo, leasing, ubezpieczenie, kierowcy i kary (bez zakupu i sprzedaży floty). W okresie w toku koszty stałe liczone do teraz
+          Wynik = przychody − paliwo, drogi i serwis, leasing, ubezpieczenie, kierowcy i kary (bez zakupu i sprzedaży floty). W okresie w toku koszty stałe liczone do teraz
           (księgują się o północy).
         </span>
       </Filters>
@@ -188,7 +189,7 @@ export function FinanceTab({ now }: { now: number }) {
           prev={prev.costs}
           fmt={fmtMoney}
           upIsGood={false}
-          hint={`Paliwo i kary okresu plus koszty stałe: zaksięgowane za pełne doby i narosłe od dzisiejszej północy (≈ ${fmtMoney(accruedSum)}). Operacje z 00:00 dotyczą doby poprzedniej.`}
+          hint={`Paliwo, drogi i serwis oraz kary okresu plus koszty stałe: zaksięgowane za pełne doby i narosłe od dzisiejszej północy (≈ ${fmtMoney(accruedSum)}). Operacje z 00:00 dotyczą doby poprzedniej.`}
         />
         <Kpi label="Wynik" value={cur.result} prev={prev.result} fmt={fmtMoney} />
         <Kpi label="Dostarczone zlecenia" value={cur.delivered} prev={prev.delivered} fmt={String} />

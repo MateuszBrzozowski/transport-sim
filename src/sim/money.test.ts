@@ -6,10 +6,12 @@ import {
   cancelPenalty,
   drivenMeters,
   fixedCharges,
+  fillFactor,
   fuelFor,
   jobFuel,
   latePenalty,
   ledgerSums,
+  loadFill,
   loadTier,
   offerPrice,
 } from './money'
@@ -29,17 +31,31 @@ describe('stawki', () => {
   })
   it('opłata za kurs + km × stawka, z dopłatą za zabudowę', () => {
     const tarp = { weightKg: 20000, pallets: 33, bodies: ['tarp' as const] }
-    // Łódź–Częstochowa, pełny ładunek
-    expect(offerPrice({ ...tarp, estKm: 125 }, 0)).toBe(1230)
-    expect(offerPrice({ ...tarp, estKm: 400 }, 0)).toBe(2930)
-    expect(offerPrice({ ...tarp, estKm: 10 }, 0)).toBe(510)
-    expect(offerPrice({ ...tarp, bodies: ['reefer'], estKm: 400 }, 0)).toBe(3520)
+    // Łódź–Częstochowa, pełne auto (33 palety): 110% stawki
+    expect(offerPrice({ ...tarp, estKm: 125 }, 0)).toBe(1350)
+    expect(offerPrice({ ...tarp, estKm: 400 }, 0)).toBe(3220)
+    expect(offerPrice({ ...tarp, estKm: 10 }, 0)).toBe(560)
+    expect(offerPrice({ ...tarp, bodies: ['reefer'], estKm: 400 }, 0)).toBe(3870)
     // Towar na plandekę lub chłodnię: bez dopłaty (wg tańszej zabudowy).
-    expect(offerPrice({ ...tarp, bodies: ['tarp', 'reefer'], estKm: 400 }, 0)).toBe(2930)
-    expect(offerPrice({ ...tarp, estKm: 400 }, 1)).toBe(3370)
+    expect(offerPrice({ ...tarp, bodies: ['tarp', 'reefer'], estKm: 400 }, 0)).toBe(3220)
+    expect(offerPrice({ ...tarp, estKm: 400 }, 1)).toBe(3710)
     expect(offerPrice({ weightKg: 800, pallets: 4, bodies: ['box'], estKm: 125 }, 0)).toBe(400)
     // Bus: ponad 5 palet (tylko plandeka) +30%.
     expect(offerPrice({ weightKg: 800, pallets: 8, bodies: ['tarp', 'box'], estKm: 125 }, 0)).toBe(510)
+  })
+  it('wypełnienie auta: od 80% stawki (mały ładunek w klasie) do 110% (pełne auto)', () => {
+    const at = (weightKg: number, pallets: number) => offerPrice({ weightKg, pallets, bodies: ['tarp'], estKm: 400 }, 0)
+    // Zestaw: 450 + 400 × 6,20 = 2930 zł przy 100%.
+    expect(loadFill({ weightKg: 12000, pallets: 15, bodies: ['tarp'] })).toBe(0.5)
+    expect(at(12000, 15)).toBe(2780)
+    expect(at(24000, 20)).toBe(3220)
+    expect(at(10000, 33)).toBe(3220)
+    expect(at(22000, 33)).toBeGreaterThan(at(15000, 22))
+    // Solówka: 4 t na 9 paletach to pół auta.
+    expect(fillFactor({ weightKg: 4000, pallets: 9, bodies: ['tarp'] })).toBeCloseTo(0.95)
+    // Bus bez skali wypełnienia.
+    expect(loadFill({ weightKg: 300, pallets: 1, bodies: ['box'] })).toBeNull()
+    expect(fillFactor({ weightKg: 300, pallets: 1, bodies: ['box'] })).toBe(1)
   })
   it('krótkie kursy droższe za km niż długie', () => {
     const tarp = { weightKg: 20000, pallets: 33, bodies: ['tarp' as const] }
@@ -51,7 +67,7 @@ describe('stawki', () => {
     for (const o of offers) {
       expect(o.price).toBeGreaterThanOrEqual(100)
       // Na dłuższych kursach zł/km bliskie rynkowemu (najwyżej: laweta +40%, szum +15%, opłata za kurs).
-      if (o.estKm >= 200) expect(o.price / o.estKm).toBeLessThan((6.2 + 450 / 200) * 1.4 * 1.15 + 0.1)
+      if (o.estKm >= 200) expect(o.price / o.estKm).toBeLessThan((6.2 + 450 / 200) * 1.1 * 1.4 * 1.15 + 0.1)
     }
   })
 })

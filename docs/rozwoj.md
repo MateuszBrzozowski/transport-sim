@@ -220,7 +220,11 @@ Wynik modelu („Zasady z gry”, zysk na tydzień na pojazd), cel bus : solówk
 | Zestaw firanka | | 4,9 tys. (sama giełda) | ok. 585 zł | 7,3 zł |
 
 Wychodzi 1 : 1,5 : 2,3. Bus dalej ma najlepszy zwrot z ceny pojazdu, jak w rzeczywistości.
-Na później: doładunki (LTL) wyceniane od palety lub kilograma.
+
+Potem (też 09.12): **stawka zależy od wypełnienia auta**, od 80% do 110% (`fillFactor`, docs/zlecenia.md). Średnio wychodzi
+na zero, ale model bierze pełniejsze ładunki: solówka 3,5 tys. zł tygodniowo (ogłoszenia + giełda), zestaw 4,9 tys., bus bez zmian.
+Proporcje 1 : 1,6 : 2,3, bez ponownego strojenia stawek.
+Doładunki (LTL, kilka ładunków naraz, wycena od palety lub kilograma) użytkownik uznał za zbyt skomplikowane na teraz i na początek gry.
 
 - Większy pojazd zarabia więcej i wymaga mniej planowania na złotówkę (zysk na kurs rośnie z klasą).
 - Zysk na 1000 zł ceny maleje z klasą: mała flota jest tania, duża wymaga kapitału (i banku).

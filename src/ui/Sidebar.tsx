@@ -25,7 +25,7 @@ import { DriverDetails, PhaseRests, VehicleDriver } from './Drivers'
 import { Ownership, OwnershipShort, PlatePrefixSetting, ShopDetails } from './Shop'
 import { LateBadges, StageBadge, bodiesText, cargoText, trailerCapText, trailerStatus, unitText } from './common'
 import { fmtDateTime, fmtDuration, fmtKm, fmtMoney, fmtRate, fmtTons, fmtWhen, fmtWindow } from './format'
-import { cancelPenalty, fuelFor, fuelL100, isFlatPrice, jobFuel, jobLatePenalty } from '../sim/money'
+import { cancelPenalty, fillFactor, fuelFor, fuelL100, isFlatPrice, jobFuel, jobLatePenalty, loadFill } from '../sim/money'
 import { queueLimit, queueUsed } from '../sim/dispatcher'
 
 export function Sidebar() {
@@ -49,6 +49,7 @@ export function Sidebar() {
 function OfferInfo({ o, now }: { o: Offer; now: number }) {
   const plan = useGame((s) => s.plan)
   const aToB = plan?.orderId === o.id ? plan.aToB : null
+  const fill = loadFill(o)
   return (
     <dl>
       <dt>Stawka</dt>
@@ -60,7 +61,14 @@ function OfferInfo({ o, now }: { o: Offer; now: number }) {
         {o.rush ? <div className="rush">Pilne: w tym dopłata {fmtMoney(o.rush)} za ładunek od ręki</div> : null}
       </dd>
       <dt>Towar</dt>
-      <dd>{cargoText(o)}</dd>
+      <dd>
+        {cargoText(o)}
+        {fill !== null && (
+          <div className="muted" title="Stawka rośnie z wypełnieniem auta (masa albo palety, co większe): od 80% przy małym ładunku do 110% przy pełnym">
+            Wypełnienie auta {Math.round(fill * 100)}%, stawka {Math.round(fillFactor(o) * 100)}% bazowej
+          </div>
+        )}
+      </dd>
       <dt>Zabudowa</dt>
       <dd>{bodiesText(o)}</dd>
       <dt>Załadunek</dt>

@@ -35,6 +35,27 @@ export const BODY_SURCHARGE: Partial<Record<Body, number>> = { reefer: 0.2, tank
  * bus 10-paletowy bierze za km więcej niż furgon, ale mniej niż solówka.
  */
 export const VAN_BIG_LOAD = { pallets: 5, surcharge: 0.3 }
+/**
+ * Wypełnienie pojazdu w klasie ładunku: masa albo palety względem pełnego auta (co większe). Ładunek solówkowy i pełny
+ * płaci od 80% stawki (mały ładunek w swojej klasie, przewoźnik może coś dobrać) do 110% (pełne auto: 8 t / 18 palet
+ * w solówce, 24 t / 33 palety w zestawie). Bus ma zamiast tego dopłatę za ponad 5 palet (`VAN_BIG_LOAD`).
+ */
+export const FULL_LOAD: Partial<Record<LoadTier, { kg: number; pallets: number }>> = { rigid: { kg: 8000, pallets: 18 }, full: { kg: 24000, pallets: 33 } }
+export const FILL_PRICE = { min: 0.8, max: 1.1 }
+
+/** Wypełnienie 0–1 w klasie ładunku (null: bus, bez skali wypełnienia). */
+export function loadFill(o: Pick<Offer, 'weightKg' | 'pallets' | 'bodies'>): number | null {
+  const cap = FULL_LOAD[loadTier(o)]
+  if (!cap) return null
+  return Math.min(1, Math.max(o.weightKg / cap.kg, o.pallets / cap.pallets))
+}
+
+/** Mnożnik stawki za wypełnienie (1 dla busa). */
+export function fillFactor(o: Pick<Offer, 'weightKg' | 'pallets' | 'bodies'>): number {
+  const fill = loadFill(o)
+  return fill === null ? 1 : FILL_PRICE.min + (FILL_PRICE.max - FILL_PRICE.min) * fill
+}
+
 /** Zabudowy, które są tylko na naczepach: zawsze pełny ładunek. */
 const TRAILER_ONLY: Body[] = ['tank', 'silo', 'lowbed']
 /** Szum stawki: ±15%. */
@@ -49,14 +70,14 @@ export function loadTier(o: Pick<Offer, 'weightKg' | 'pallets' | 'bodies'>): Loa
 
 /**
  * Stawka oferty. `noise` w [-1, 1] przesuwa ją o ±15%.
- * Dopłata wg najtańszej z dopuszczalnych zabudów (towar na plandekę lub chłodnię = bez dopłaty).
+ * Dopłata wg najtańszej z dopuszczalnych zabudów (towar na plandekę lub chłodnię = bez dopłaty); mnożnik za wypełnienie (`fillFactor`).
  */
 export function offerPrice(o: Pick<Offer, 'weightKg' | 'pallets' | 'bodies' | 'estKm'>, noise: number): number {
   const tier = loadTier(o)
   const base = PER_TRIP[tier] + o.estKm * RATE_PER_KM[tier]
   const big = tier === 'van' && o.pallets > VAN_BIG_LOAD.pallets ? VAN_BIG_LOAD.surcharge : 0
   const surcharge = Math.min(...o.bodies.map((b) => BODY_SURCHARGE[b] ?? 0)) + big
-  return Math.round((base * (1 + surcharge) * (1 + noise * PRICE_NOISE)) / 10) * 10
+  return Math.round((base * fillFactor(o) * (1 + surcharge) * (1 + noise * PRICE_NOISE)) / 10) * 10
 }
 
 /** Krótki kurs: większość stawki to opłata za kurs, więc zł/km nic nie mówi. */

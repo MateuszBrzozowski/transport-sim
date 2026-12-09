@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { activeCandidates, canDrive, LICENSE_FOR, LICENSE_NAMES, NIGHT_AWAY, licenseText } from '../sim/drivers'
-import { REST_NAMES, hosOutlook, hosSummary } from '../sim/hos'
+import { REST_NAMES, hosOutlook, hosSummary, weeklyRestOf } from '../sim/hos'
 import { hosAt, vehicleView } from '../sim/job'
 import type { Driver, Phase, Vehicle } from '../sim/types'
 import { vehicleModel } from '../sim/vehicles'
@@ -44,7 +44,7 @@ export function HosInfo({ d, now }: { d: Driver; now: number }) {
           'nie zaczął (po odpoczynku dobowym)'
         ) : (
           <>
-            od {fmtWhen(s.dayStart, now)}, odpoczynek {h.noTacho ? 'nocny' : 'dobowy'} ({hrs(s.dutyRestMs)}) najpóźniej od {fmtWhen(s.dutyEndAt, now)}
+            od {fmtWhen(s.dayStart, now)}, odpoczynek dobowy ({hrs(s.dutyRestMs)}) najpóźniej od {fmtWhen(s.dutyEndAt, now)}
             {bar(now - s.dayStart, s.dutyEndAt - s.dayStart)}
           </>
         )}
@@ -57,21 +57,6 @@ export function HosInfo({ d, now }: { d: Driver; now: number }) {
       <dd>od {hrs(h.restMs)}</dd>
     </>
   )
-  if (h.noTacho)
-    return (
-      <dl>
-        <dt>Zasady</dt>
-        <dd title="Bus do 3,5 t w kraju nie ma tachografu">bus bez tachografu: odpoczynek nocny i wolne raz w tygodniu</dd>
-        {dutyDay}
-        <dt>Jazda w dniu pracy</dt>
-        <dd>{hrs(s.dayDriveMs)}</dd>
-        <dt>W tygodniu</dt>
-        <dd>{hrs(s.weekDriveMs)}</dd>
-        <dt>Wolne (35 h)</dt>
-        <dd>najpóźniej {fmtWhen(s.weeklyDueAt, now)}</dd>
-        {resting}
-      </dl>
-    )
   return (
     <dl>
       <dt title="Od końca ostatniego odpoczynku dobowego">Jazda w dniu pracy</dt>
@@ -82,20 +67,24 @@ export function HosInfo({ d, now }: { d: Driver; now: number }) {
       {dutyDay}
       <dt>Bez przerwy</dt>
       <dd>
-        {hrs(s.contDriveMs)} z 4 h 30 min
-        {bar(s.contDriveMs, 4.5 * 3_600_000)}
+        {hrs(s.contDriveMs)} z {hrs(s.contLimitMs)}
+        {bar(s.contDriveMs, s.contLimitMs)}
       </dd>
       <dt>W tygodniu</dt>
       <dd>
         {hrs(s.weekDriveMs)} z {hrs(s.weekLimitMs)}
         {bar(s.weekDriveMs, s.weekLimitMs)}
       </dd>
-      <dt>Odpoczynek tyg.</dt>
+      <dt>{h.noTacho ? `Wolne (${hrs(weeklyRestOf(h))})` : 'Odpoczynek tyg.'}</dt>
       <dd>najpóźniej {fmtWhen(s.weeklyDueAt, now)}</dd>
-      <dt>Zostało</dt>
-      <dd>
-        {s.extLeft} × dzień 10 h w tym tygodniu, {s.reducedLeft} × skrócony odpoczynek (9 h)
-      </dd>
+      {!h.noTacho && (
+        <>
+          <dt>Zostało</dt>
+          <dd>
+            {s.extLeft} × dzień 10 h w tym tygodniu, {s.reducedLeft} × skrócony odpoczynek (9 h)
+          </dd>
+        </>
+      )}
       {resting}
     </dl>
   )
@@ -107,52 +96,8 @@ const REST_ACC: Record<keyof typeof REST_NAMES, string> = { break: 'przerwę', d
 export function HosOutlookInfo({ d, now }: { d: Driver; now: number }) {
   const h = useHos(d, now)
   const o = hosOutlook(h)
+  const weekly = hrs(weeklyRestOf(h))
   const r = o.resting
-  if (h.noTacho)
-    return (
-      <>
-        <h3>Co dalej</h3>
-        <ul className="outlook">
-          {r && (
-            <li>
-              Stoi od {hrs(r.forMs)}.{' '}
-              {r.weeklyLeftMs === 0
-                ? 'Wolne zaliczone (termin następnego liczy się od końca tego postoju).'
-                : r.dailyLeftMs === 0
-                  ? `Wyspany: może jechać. Jeszcze ${hrs(r.weeklyLeftMs)} postoju i zaliczy wolne.`
-                  : `Jeszcze ${hrs(r.dailyLeftMs)} postoju i zaliczy odpoczynek nocny.`}
-            </li>
-          )}
-          <li>
-            {o.next.driveMs > 0 ? (
-              <>
-                {o.next.kind === 'weekly' ? 'Do wolnego' : 'W tym dniu pracy'} może jeszcze jechać <strong>{hrs(o.next.driveMs)}</strong>, potem{' '}
-                {o.next.kind === 'weekly' ? 'ma wolne' : 'śpi'} {hrs(o.next.restMs)}.
-              </>
-            ) : (
-              <>
-                Teraz musi {o.next.kind === 'weekly' ? <strong>mieć wolne</strong> : <strong>się przespać</strong>} ({hrs(o.next.restMs)}), zanim znowu pojedzie: może
-                ruszyć od <strong>{fmtWhen(o.readyAt, now)}</strong>.
-              </>
-            )}
-          </li>
-          <li>
-            <strong>Wolne (35 h)</strong> musi zacząć najpóźniej {fmtWhen(o.weeklyDueAt, now)}, wtedy będzie wolny do {fmtWhen(o.weeklyFreeUntil, now)}. Możesz dać
-            wolne wcześniej: wystarczy, że postoi co najmniej 35 h (np. weekend w bazie). Potem termin liczy się od nowa, 6 dób od końca wolnego.
-          </li>
-        </ul>
-        <details className="rules">
-          <summary>Zasady w skrócie (bus)</summary>
-          <ul>
-            <li>Bus do 3,5 t w kraju nie ma tachografu: nie obowiązują przerwy co 4,5 h ani limity jazdy w dniu i tygodniu.</li>
-            <li>Kierowca musi się jednak wyspać: odpoczynek nocny 9 h musi się zmieścić w 24 h od początku dnia pracy, więc dzień pracy trwa najwyżej 15 h.</li>
-            <li>Raz w tygodniu wolne: 35 h bez pracy (kodeks pracy), najpóźniej po 6 dobach od poprzedniego. Jeśli wypadnie w trasie, kierowca stanie tam, gdzie będzie.</li>
-            <li>Każdy postój co najmniej 9 h (w bazie, czekanie na okno) liczy się jako odpoczynek nocny, a co najmniej 35 h jako wolne.</li>
-            <li>Po przesiadce na ciężarówkę (kat. C) od razu obowiązują pełne zasady z tachografem.</li>
-          </ul>
-        </details>
-      </>
-    )
   return (
     <>
       <h3>Co dalej</h3>
@@ -186,26 +131,46 @@ export function HosOutlookInfo({ d, now }: { d: Driver; now: number }) {
           W tym tygodniu zostało <strong>{hrs(o.weekLeftMs)}</strong> jazdy. Licznik zeruje się sam w poniedziałek o 00:00 ({fmtWhen(o.weekResetAt, now)}).
         </li>
         <li>
-          <strong>Wolne (odpoczynek tygodniowy, 45 h)</strong> musi zacząć najpóźniej {fmtWhen(o.weeklyDueAt, now)}. Wtedy będzie wolny do{' '}
-          {fmtWhen(o.weeklyFreeUntil, now)}, więc nie planuj mu zleceń na ten czas. Możesz dać wolne wcześniej: wystarczy, że postoi w bazie co najmniej 45 h (np.
-          weekend). Potem termin liczy się od nowa, 6 dób od końca wolnego.
+          <strong>Wolne (odpoczynek tygodniowy, {weekly})</strong> musi zacząć najpóźniej {fmtWhen(o.weeklyDueAt, now)}. Wtedy będzie wolny do{' '}
+          {fmtWhen(o.weeklyFreeUntil, now)}, więc nie planuj mu zleceń na ten czas. Możesz dać wolne wcześniej: wystarczy, że postoi w bazie co najmniej {weekly}{' '}
+          (np. weekend). Potem termin liczy się od nowa, 6 dób od końca wolnego.
         </li>
       </ul>
-      <details className="rules">
-        <summary>Zasady w skrócie</summary>
-        <ul>
-          <li>Po 4,5 h jazdy przerwa 45 min.</li>
-          <li>W dniu pracy najwyżej 9 h jazdy (2 razy w tygodniu 10 h).</li>
-          <li>
-            Odpoczynek dobowy 11 h (3 razy między tygodniowymi można 9 h) musi się zmieścić w 24 h od początku dnia pracy, więc dzień pracy trwa najwyżej 13–15 h,
-            licząc też załadunki, rozładunki i czekanie.
-          </li>
-          <li>W tygodniu (od poniedziałku) najwyżej 56 h jazdy, w dwóch kolejnych tygodniach razem 90 h.</li>
-          <li>Odpoczynek tygodniowy 45 h najpóźniej po 6 dobach od poprzedniego.</li>
-          <li>Każdy postój (w bazie, czekanie na okno) liczy się jako odpoczynek. Załadunek i rozładunek to praca, nie przerwa.</li>
-          <li>Gra sama wstawia przerwy i odpoczynki do planu kursu. Jeśli odpoczynek tygodniowy wypadnie w trasie, kierowca stanie na 45 h tam, gdzie będzie.</li>
-        </ul>
-      </details>
+      {h.noTacho ? (
+        <details className="rules">
+          <summary>Zasady w skrócie (bus)</summary>
+          <ul>
+            <li>
+              Bus do 3,5 t w kraju nie ma tachografu, ale kierowcę na etacie obowiązuje ustawa o czasie pracy kierowców i kodeks pracy. W grze w uproszczeniu:
+            </li>
+            <li>Po 6 h jazdy przerwa 30 min.</li>
+            <li>W dniu pracy najwyżej 10 h jazdy.</li>
+            <li>
+              Odpoczynek dobowy 11 h (bez skracania) musi się zmieścić w 24 h od początku dnia pracy, więc dzień pracy trwa najwyżej 13 h, licząc też załadunki,
+              rozładunki i czekanie.
+            </li>
+            <li>W tygodniu (od poniedziałku) najwyżej 48 h jazdy.</li>
+            <li>Wolne 35 h najpóźniej po 6 dobach od poprzedniego.</li>
+            <li>Każdy postój (w bazie, czekanie na okno) liczy się jako odpoczynek. Po przesiadce na ciężarówkę (kat. C) obowiązują zasady z tachografem.</li>
+          </ul>
+        </details>
+      ) : (
+        <details className="rules">
+          <summary>Zasady w skrócie</summary>
+          <ul>
+            <li>Po 4,5 h jazdy przerwa 45 min.</li>
+            <li>W dniu pracy najwyżej 9 h jazdy (2 razy w tygodniu 10 h).</li>
+            <li>
+              Odpoczynek dobowy 11 h (3 razy między tygodniowymi można 9 h) musi się zmieścić w 24 h od początku dnia pracy, więc dzień pracy trwa najwyżej 13–15 h,
+              licząc też załadunki, rozładunki i czekanie.
+            </li>
+            <li>W tygodniu (od poniedziałku) najwyżej 56 h jazdy, w dwóch kolejnych tygodniach razem 90 h.</li>
+            <li>Odpoczynek tygodniowy 45 h najpóźniej po 6 dobach od poprzedniego.</li>
+            <li>Każdy postój (w bazie, czekanie na okno) liczy się jako odpoczynek. Załadunek i rozładunek to praca, nie przerwa.</li>
+            <li>Gra sama wstawia przerwy i odpoczynki do planu kursu. Jeśli odpoczynek tygodniowy wypadnie w trasie, kierowca stanie na 45 h tam, gdzie będzie.</li>
+          </ul>
+        </details>
+      )}
     </>
   )
 }
@@ -290,7 +255,7 @@ function DriverGlance({ d, now }: { d: Driver; now: number }) {
   const h = useHos(d, now)
   const o = hosOutlook(h)
   const s = hosSummary(h)
-  const restName = h.noTacho && o.next.kind === 'daily' ? 'sen' : h.noTacho && o.next.kind === 'weekly' ? 'wolne' : REST_NAMES[o.next.kind].toLowerCase()
+  const restName = h.noTacho && o.next.kind === 'weekly' ? 'wolne' : REST_NAMES[o.next.kind].toLowerCase()
   const text =
     o.next.driveMs > 0
       ? `Może jechać jeszcze ${hrs(o.next.driveMs)}, potem ${restName} ${hrs(o.next.restMs)}.`
@@ -440,7 +405,7 @@ export function DriversTab() {
       label: 'Jazda dziś',
       render: (d) => {
         const s = hosSummary(hosAt(d.hos, vehicleOf(d)?.jobs ?? [], now))
-        return d.hos.noTacho ? `${hrs(s.dayDriveMs)} (bus)` : `${hrs(s.dayDriveMs)} / ${hrs(s.dayLimitMs)}`
+        return `${hrs(s.dayDriveMs)} / ${hrs(s.dayLimitMs)}`
       },
     },
     {
@@ -448,7 +413,7 @@ export function DriversTab() {
       label: 'W tygodniu',
       render: (d) => {
         const s = hosSummary(hosAt(d.hos, vehicleOf(d)?.jobs ?? [], now))
-        return d.hos.noTacho ? hrs(s.weekDriveMs) : `${hrs(s.weekDriveMs)} / ${hrs(s.weekLimitMs)}`
+        return `${hrs(s.weekDriveMs)} / ${hrs(s.weekLimitMs)}`
       },
     },
     { key: 'wage', label: 'Koszt / dobę', render: (d) => fmtMoney(d.wageDay), sort: (d) => d.wageDay, align: 'right' },

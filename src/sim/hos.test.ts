@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BREAK, DAILY_REST, H, MIN, NIGHT_REST, REDUCED_REST, VAN_WEEKLY_REST, WEEKLY_REST, advance, allowance, freshHos, hosOutlook, hosSummary, mondayOf, readyAt, planDrive, restBeforeWork, withTacho } from './hos'
+import { BREAK, DAILY_REST, H, MIN, REDUCED_REST, VAN_WEEKLY_REST, WEEKLY_REST, advance, allowance, freshHos, hosOutlook, hosSummary, mondayOf, readyAt, planDrive, restBeforeWork, withTacho } from './hos'
 
 // Środa 2 grudnia 2026, 8:00 czasu lokalnego.
 const WED = new Date(2026, 11, 2, 8).getTime()
@@ -169,9 +169,9 @@ describe('co dalej (panel kierowcy)', () => {
   })
 
   it('bus w trakcie snu: liczy się już przespany czas', () => {
-    let h = advance(withTacho(freshHos(WED), false), 15 * H, 'drive')
+    let h = advance(withTacho(freshHos(WED), false), 10 * H, 'drive')
     h = advance(h, 4 * H, 'idle')
-    expect(readyAt(h)).toBe(h.at + NIGHT_REST - 4 * H)
+    expect(readyAt(h)).toBe(h.at + DAILY_REST - 4 * H)
   })
 })
 
@@ -183,30 +183,54 @@ describe('bus bez tachografu', () => {
     expect('noTacho' in withTacho(bus(WED), true)).toBe(false)
   })
 
-  it('bez przerw i limitu jazdy: do 15 h, potem nocny 9 h', () => {
-    expect(allowance(bus(WED))).toEqual({ ms: 15 * H, kind: 'daily' })
-    const { rests } = planDrive(bus(WED), 20 * H)
-    expect(rests).toEqual([{ atMs: 15 * H, ms: NIGHT_REST, kind: 'daily' }])
+  it('po 6 h jazdy przerwa 30 min, po 10 h odpoczynek dobowy 11 h', () => {
+    expect(allowance(bus(WED))).toEqual({ ms: 6 * H, kind: 'break' })
+    const { rests } = planDrive(bus(WED), 14 * H)
+    expect(rests).toEqual([
+      { atMs: 6 * H, ms: 30 * MIN, kind: 'break' },
+      { atMs: 10 * H, ms: DAILY_REST, kind: 'daily' },
+    ])
   })
 
-  it('przez Polskę i z powrotem w jeden dzień (2 × 6,5 h jazdy + rozładunek)', () => {
-    let h = advance(bus(WED), 6.5 * H, 'drive')
+  it('dzień pracy do 13 h (odpoczynek 11 h musi się zmieścić w dobie)', () => {
+    let h = advance(bus(WED), 3 * H, 'drive')
+    h = advance(h, 8 * H, 'work')
+    expect(hosSummary(h).dutyEndAt).toBe(WED + 13 * H)
+    expect(allowance(h)).toEqual({ ms: 2 * H, kind: 'daily' })
+  })
+
+  it('rozładunek po 5 h jazdy zalicza przerwę, ale nie dzień: z powrotem jeszcze 5 h jazdy', () => {
+    let h = advance(bus(WED), 5 * H, 'drive')
     expect(restBeforeWork(h, H)).toBeNull()
     h = advance(h, H, 'work')
-    expect(planDrive(h, 6.5 * H).rests).toEqual([])
+    expect(planDrive(h, 5 * H).rests).toEqual([{ atMs: H, ms: 30 * MIN, kind: 'break' }])
   })
 
-  it('bez limitu jazdy w tygodniu, ale po 6 dobach wolne 35 h', () => {
+  it('w tygodniu do 48 h jazdy, potem wolne do poniedziałku', () => {
+    let h = bus(mondayOf(WED))
+    for (let i = 0; i < 4; i++) {
+      h = advance(h, 10 * H, 'drive')
+      h = advance(h, 14 * H, 'idle')
+    }
+    expect(hosSummary(h).weekLimitMs).toBe(48 * H)
+    expect(allowance(h)).toEqual({ ms: 6 * H, kind: 'break' })
+    h = advance(h, 6 * H, 'drive')
+    h = advance(h, 30 * MIN, 'idle')
+    expect(allowance(h)).toEqual({ ms: 2 * H, kind: 'weekly' })
+    h = advance(h, 2 * H, 'drive')
+    expect(readyAt(h)).toBe(mondayOf(WED) + 7 * 24 * H)
+  })
+
+  it('po 6 dobach wolne 35 h', () => {
     const start = mondayOf(WED)
     let h = bus(start)
     for (let i = 0; i < 6; i++) {
-      expect(planDrive(h, 13 * H).rests).toEqual([])
-      h = advance(h, 13 * H, 'drive')
-      h = advance(h, 11 * H, 'idle')
+      h = advance(h, 7 * H, 'drive')
+      h = advance(h, 17 * H, 'idle')
     }
-    // Siódma doba: termin wolnego minął (144 h od startu), więc najpierw postój do 35 h (11 h już stoi).
+    // Siódma doba: termin wolnego minął (144 h od startu), więc najpierw postój do 35 h (17 h już stoi).
     expect(allowance(h)).toEqual({ ms: 0, kind: 'weekly' })
-    expect(planDrive(h, 13 * H).rests).toEqual([{ atMs: 0, ms: VAN_WEEKLY_REST - 11 * H, kind: 'weekly' }])
+    expect(planDrive(h, 5 * H).rests).toEqual([{ atMs: 0, ms: VAN_WEEKLY_REST - 17 * H, kind: 'weekly' }])
     expect(restBeforeWork(h, H)).toBe('weekly')
   })
 
@@ -214,7 +238,7 @@ describe('bus bez tachografu', () => {
     let h = advance(bus(WED), 5 * 24 * H, 'drive')
     h = advance(h, VAN_WEEKLY_REST, 'idle')
     expect(h.weeklyRestEnd).toBe(h.at)
-    expect(allowance(h)).toEqual({ ms: 15 * H, kind: 'daily' })
+    expect(allowance(h)).toEqual({ ms: 6 * H, kind: 'break' })
     expect(hosOutlook(h).resting?.weeklyLeftMs).toBe(0)
   })
 
@@ -225,13 +249,11 @@ describe('bus bez tachografu', () => {
     expect(allowance(h)).toEqual({ ms: 2 * H, kind: 'weekly' })
   })
 
-  it('9 h postoju zawsze zamyka dzień (nie ma limitu skróconych)', () => {
-    let h = bus(WED)
-    for (let i = 0; i < 5; i++) {
-      h = advance(h, 10 * H, 'drive')
-      h = advance(h, NIGHT_REST, 'idle')
-      expect(h.dayStart).toBeNull()
-    }
+  it('odpoczynek dobowy zawsze 11 h, bez skróconych: 9 h postoju nie zamyka dnia', () => {
+    let h = advance(bus(WED), 10 * H, 'drive')
+    expect(advance(h, REDUCED_REST, 'idle').dayStart).not.toBeNull()
+    h = advance(h, DAILY_REST, 'idle')
+    expect(h.dayStart).toBeNull()
     expect(h.reducedUsed).toBe(0)
   })
 })

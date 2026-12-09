@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { buildPhases, jobDepartsAt, jobEndsAt, jobStartsAt, queueEnd } from './job'
-import { DAILY_REST, NIGHT_REST, advance, freshHos, withTacho } from './hos'
+import { DAILY_REST, advance, freshHos, withTacho } from './hos'
 import { ARRIVE_EARLY_MS, type OrderTimes, approachNeeds, canRedirect, firstMovable, orderLegs, orderPhases, rebuildQueue, redirectTail, retimeJob, stayRoute } from './queue'
 import type { Job, LngLat, Route, Vehicle } from './types'
 
@@ -218,20 +218,20 @@ describe('wyjazd na czas', () => {
   })
 
   it('na czas, gdy kierowca śpi od kilku godzin: przespany czas się liczy, wyjazd pod okno, nie 9 h od teraz', () => {
-    // Bus: dzień pracy od T (15 h jazdy), sen od T+15 h. Jest T+19,9 h (śpi 4,9 h, wyspany od T+24 h); załadunek 8 min drogi dalej od T+25,25 h.
-    let h = advance(withTacho(freshHos(T), false), 15 * H, 'drive')
+    // Bus: dzień pracy od T (10 h jazdy), sen od T+10 h. Jest T+14,9 h (śpi 4,9 h, wyspany od T+21 h); załadunek 8 min drogi dalej od T+22,25 h.
+    let h = advance(withTacho(freshHos(T), false), 10 * H, 'drive')
     h = advance(h, 4.9 * H, 'idle')
     const now = h.at
     const near = road([0, 0], [0, 1], 8 / 60)
-    const order = { ...o, loadFrom: T + 25.25 * H }
+    const order = { ...o, loadFrom: T + 22.25 * H }
     const p = orderPhases(now, [0, 0], order, near, aToB, h, true)
     const job = { kind: 'order' as const, orderId: 'o', endPlaceName: 'B', phases: p }
     const drive = p.find((x) => x.kind === 'drive')!
-    expect(jobDepartsAt(job)).toBeLessThan(T + 25 * H)
-    expect(jobDepartsAt(job)).toBeGreaterThanOrEqual(T + 15 * H + NIGHT_REST)
+    expect(jobDepartsAt(job)).toBeLessThan(T + 22 * H)
+    expect(jobDepartsAt(job)).toBeGreaterThanOrEqual(T + 10 * H + DAILY_REST)
     expect(drive.rests ?? []).toEqual([])
     expect(drive.endAt).toBeLessThanOrEqual(order.loadFrom - ARRIVE_EARLY_MS)
-    // „Od razu”: sen trwa do wyjazdu na styk z oknem (przespane 4,9 h się liczy), zamiast dospać 4,1 h i czekać pod załadunkiem.
+    // „Od razu”: sen trwa do wyjazdu na styk z oknem (przespane 4,9 h się liczy), zamiast dospać 6,1 h i czekać pod załadunkiem.
     const direct = orderPhases(now, [0, 0], order, near, aToB, h, false)
     const d = direct.find((x) => x.kind === 'drive')!
     expect(d.kind === 'drive' && d.rests).toEqual([{ atS: 0, ms: order.loadFrom - 8 * 60_000 - now, kind: 'daily' }])

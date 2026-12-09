@@ -19,8 +19,8 @@ export const MONTH = YEAR / 12
  * Oprocentowanie leasingu, rocznie. Szacunek: WIBOR 3M ok. 5% (2025, w dół w 2026) + marża leasingodawcy ok. 3%.
  */
 export const LEASE_RATE = 0.08
-/** Wpłata własna (część ceny). */
-export const LEASE_DOWN_OPTIONS = [0.1, 0.2, 0.3]
+/** Wpłata własna (część ceny). 5% ułatwia pierwszy zakup na starcie firmy; domyślnie 10% (`DEFAULT_LEASE`). */
+export const LEASE_DOWN_OPTIONS = [0.05, 0.1, 0.2, 0.3]
 /** Okres umowy w miesiącach. */
 export const LEASE_MONTHS_OPTIONS = [36, 48, 60]
 /** Wykup na koniec umowy (część ceny). */

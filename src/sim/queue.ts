@@ -1,4 +1,4 @@
-import { DAILY_REST, type Hos, NIGHT_REST, REDUCED_REST } from './hos'
+import { type Hos, TACHO_RULES, rulesOf } from './hos'
 import { type Leg, buildPhases, firstDrive, hosAt, isLoaded, jobDepartsAt, phaseEndPos, queueEnd } from './job'
 import { haversineM } from './geo'
 import type { Job, LngLat, Order, Phase, Route, Vehicle } from './types'
@@ -66,7 +66,8 @@ export function orderPhases(
   // nie później niż przy wyjeździe od razu (wtedy dosypiałby pod załadunkiem, a lepiej w bazie).
   const loadAt = (phases: Phase[]) => phases.find((p) => p.kind === 'load')?.startAt ?? Infinity
   const directLoad = loadAt(plain)
-  const rests = (hos?.noTacho ? [NIGHT_REST, lead] : [DAILY_REST, REDUCED_REST, lead]).filter((ms) => ms > 0).sort((a, b) => b - a)
+  const r = hos ? rulesOf(hos) : TACHO_RULES
+  const rests = [...new Set([r.dailyRest, r.reducedRest, lead])].filter((ms) => ms > 0).sort((a, b) => b - a)
   for (const ms of rests) {
     const phases = departAt(startAt + ms)
     const drive = firstDrive({ phases })
